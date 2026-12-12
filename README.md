@@ -45,3 +45,17 @@ from the image if it was prepared before, otherwise generated; the script prints
 - **WiFi** is an AIC8800D80 (module marked Quectel), supported by this build.
 - **mDNS:** the minimal image has no avahi; the networkd drop-in enables it in
   systemd-resolved instead.
+
+## WFB-NG (after first boot)
+
+[pyinfra/wfb_ng.py](pyinfra/wfb_ng.py) sets the board up as the boat ("drone") end of a
+[WFB-NG](https://github.com/svpcom/wfb-ng) link, with an RTL8812AU USB adapter: svpcom's
+`88XXau_wfb` driver via DKMS (in-tree `88XXau` blacklisted), `wfb-ng` from apt.wfb-ng.org,
+and `wifibroadcast@drone`. Channel, region and link domain are constants at the top of the file.
+
+```bash
+cd pyinfra && pyinfra inventory.py wfb_ng.py   # --use-sudo-password if sudo needs one
+```
+
+The first run leaves the ground-station key in `~/gs.key` on the board; install it on the
+ground station as `/etc/gs.key` (mode 600) and delete it from the board.

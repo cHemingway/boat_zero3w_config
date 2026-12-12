@@ -6,3 +6,5 @@
 __pycache__/
 .DS_Store
 .LOCK
+# WFB-NG keys: the link encryption keypair
+*.key
