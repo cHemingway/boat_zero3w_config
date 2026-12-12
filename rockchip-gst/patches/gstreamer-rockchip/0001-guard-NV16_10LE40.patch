@@ -1,0 +1,46 @@
+Guard the last uses of GST_VIDEO_FORMAT_NV16_10LE40, which Debian trixie's GStreamer 1.26 lacks
+(Rockchip's BSP GStreamer adds it). The rest of the tree already checks HAVE_NV16_10LE40.
+
+diff --git a/gst/rkximage/ximagesink.c b/gst/rkximage/ximagesink.c
+index 2306505..6993435 100644
+--- a/gst/rkximage/ximagesink.c
++++ b/gst/rkximage/ximagesink.c
+@@ -734,9 +734,11 @@ gst_kms_sink_propose_allocation (GstBaseSink * bsink, GstQuery * query)
+         case DRM_FORMAT_YUYV:
+           video_format = GST_VIDEO_FORMAT_NV16;
+           break;
++#ifdef HAVE_NV16_10LE40
+         case DRM_FORMAT_NV20:
+           video_format = GST_VIDEO_FORMAT_NV16_10LE40;
+           break;
++#endif
+         default:
+           goto invalid_caps;
+       }
+@@ -2107,9 +2109,11 @@ gst_x_image_sink_setcaps (GstBaseSink * bsink, GstCaps * caps)
+         case DRM_FORMAT_YUYV:
+           video_format = GST_VIDEO_FORMAT_NV16;
+           break;
++#ifdef HAVE_NV16_10LE40
+         case DRM_FORMAT_NV20:
+           video_format = GST_VIDEO_FORMAT_NV16_10LE40;
+           break;
++#endif
+         default:
+           goto invalid_format;
+       }
+diff --git a/gst/rockchipmpp/gstmppdec.c b/gst/rockchipmpp/gstmppdec.c
+index c48dca4..785c2b6 100644
+--- a/gst/rockchipmpp/gstmppdec.c
++++ b/gst/rockchipmpp/gstmppdec.c
+@@ -44,8 +44,10 @@ gst_mpp_dec_afbc_drm_fourcc (GstVideoFormat format)
+       return DRM_FORMAT_YUV420_10BIT;
+     case GST_VIDEO_FORMAT_NV16:
+       return DRM_FORMAT_YUYV;
++#ifdef HAVE_NV16_10LE40
+     case GST_VIDEO_FORMAT_NV16_10LE40:
+       return DRM_FORMAT_NV20;
++#endif
+     default:
+       return 0;
+   }

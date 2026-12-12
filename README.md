@@ -53,7 +53,13 @@ from the image if it was prepared before, otherwise generated; the script prints
 `88XXau_wfb` driver via DKMS (in-tree `88XXau` blacklisted), `wfb-ng` from apt.wfb-ng.org,
 and `wifibroadcast@drone`. Channel, region and link domain are constants at the top of the file.
 
+It also installs GStreamer with Rockchip's MPP hardware encoder (`mpph264enc`) for the camera.
+Debian doesn't package that, so build the .debs first: [rockchip-gst/build.sh](rockchip-gst/build.sh)
+builds pinned MPP, librga and gstreamer-rockchip in an arm64 Debian trixie container (Docker or
+OrbStack; native on Apple Silicon) into `rockchip-gst/out/`.
+
 ```bash
+rockchip-gst/build.sh
 cd pyinfra && pyinfra inventory.py wfb_ng.py   # --use-sudo-password if sudo needs one
 ```
 

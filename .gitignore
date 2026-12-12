@@ -8,3 +8,5 @@ __pycache__/
 .LOCK
 # WFB-NG keys: the link encryption keypair
 *.key
+# Rockchip MPP/RGA/GStreamer .debs built by rockchip-gst/build.sh
+rockchip-gst/out/

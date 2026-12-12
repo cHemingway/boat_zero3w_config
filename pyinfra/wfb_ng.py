@@ -10,6 +10,7 @@ left in the user's home for the ground station (`sudo install -m 600 gs.key /etc
 """
 
 from io import StringIO
+from pathlib import Path
 
 from pyinfra import config, host
 from pyinfra.facts.files import File
@@ -209,6 +210,20 @@ server.shell(
         "udevadm settle",
     ],
 )
+
+# GStreamer with Rockchip's MPP encoder (mpph264enc) and RGA converter, for low-latency
+# camera capture: v4l2src can hand DMA-BUFs straight to the encoder. None of these are in
+# Debian; ../rockchip-gst/build.sh builds them as .debs (Jellyfin's ffmpeg carries its own
+# private MPP and librga, so the two don't clash).
+apt.packages(name="Install GStreamer tools", packages=["gstreamer1.0-tools"])
+ROCKCHIP_DEBS = Path(__file__).resolve().parent.parent / "rockchip-gst" / "out"
+for package in ["librockchip-mpp1", "librga2", "gstreamer1.0-rockchip1"]:  # dependency order
+    found = sorted(ROCKCHIP_DEBS.glob(f"{package}_*_arm64.deb"))
+    if not found:
+        raise SystemExit(f"{ROCKCHIP_DEBS}/{package}_*.deb missing: run rockchip-gst/build.sh first")
+    remote_deb = f"/var/cache/rockchip-gst/{found[-1].name}"
+    files.put(name=f"Upload {found[-1].name}", src=str(found[-1]), dest=remote_deb)
+    apt.deb(name=f"Install {package}", src=remote_deb)
 
 files.put(
     name="Install wfb-test-video",
