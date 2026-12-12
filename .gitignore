@@ -1,0 +1,8 @@
+# Armbian images: downloaded by prepare_image.py, and once prepared they hold
+# the WiFi key and account passwords
+*.img
+*.img.xz
+*.part
+__pycache__/
+.DS_Store
+.LOCK

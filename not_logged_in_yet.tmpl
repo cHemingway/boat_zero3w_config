@@ -1,0 +1,25 @@
+# Armbian first-boot preset, rendered by prepare_image.py
+# https://docs.armbian.com/user-guide/autoconfig/
+
+# Network: WiFi is written straight to /etc/netplan/30-wifis-dhcp.yaml by
+# prepare_image.py, so it is up from the first boot and doesn't depend on
+# Armbian's first-login preset path (which looks up wlan0 once with `iw dev`
+# and skips network setup if the SDIO driver hasn't created it yet).
+PRESET_NET_CHANGE_DEFAULTS="0"
+PRESET_CONNECT_WIRELESS="n"
+
+# System
+SET_LANG_BASED_ON_LOCATION="n"
+PRESET_LOCALE="@@LOCALE@@"
+PRESET_TIMEZONE="@@TIMEZONE@@"
+
+# Root (SSH password login disabled, key only)
+PRESET_ROOT_PASSWORD="@@ROOT_PASSWORD@@"
+PRESET_DISABLE_ROOT_SSH_PASSWORD="yes"
+
+# User
+PRESET_USER_NAME="@@USER_NAME@@"
+PRESET_USER_PASSWORD="@@USER_PASSWORD@@"
+PRESET_DEFAULT_REALNAME="@@REAL_NAME@@"
+PRESET_USER_KEY="file:///root/user_key.pub"
+PRESET_USER_SHELL="bash"

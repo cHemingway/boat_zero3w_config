@@ -1,0 +1,47 @@
+# boat_zero3w_config
+
+Prepares an Armbian image for a Radxa ZERO 3W so it boots headless, joins WiFi and
+accepts SSH with your key on first boot. Runs on macOS: the image's ext4 rootfs is
+edited in place with `debugfs`, no Linux VM needed.
+
+## Usage
+
+```bash
+brew install e2fsprogs pv
+./prepare_image.py
+```
+
+With no argument the script uses the `Armbian*.img` next to it, or downloads the pinned
+build (`Armbian_26.11.3_Radxa-zero3_trixie_vendor_6.1.172_minimal`) and checks its
+SHA-256. It then reads the WiFi password from the macOS keychain (approve the prompt)
+and writes the config. Flash the result with the command it prints.
+
+Environment overrides: `WIFI_SSID WIFI_COUNTRY DEVICE_HOSTNAME USER_NAME REAL_NAME
+SSH_PUBKEY TIMEZONE LOCALE ROOT_PASSWORD USER_PASSWORD`. Passwords not given are kept
+from the image if it was prepared before, otherwise generated; the script prints them.
+
+## What it writes into the image
+
+| Path | Purpose |
+|---|---|
+| `/root/.not_logged_in_yet` | Armbian first-login preset: user, passwords, SSH key, locale ([not_logged_in_yet.tmpl](not_logged_in_yet.tmpl)) |
+| `/root/user_key.pub` | SSH public key for the user |
+| `/root/provisioning.sh` | Sets the hostname (default `boat-zero3w`) after first login |
+| `/etc/netplan/30-wifis-dhcp.yaml` | WiFi on `wlan0`, up from the first boot |
+| `/etc/systemd/network/10-netplan-wlan0.network.d/mdns.conf` | mDNS on `wlan0`, so `<hostname>.local` resolves (systemd-resolved, no avahi) |
+| `/boot/fixup.scr` | U-Boot DT fixup: SD slot limited to 50 MHz high-speed |
+| `/boot/armbianEnv.txt` | `serialcon=ttyFIQ0`, so the kernel console reaches the debug UART |
+
+## Board quirks found
+
+- **SD card hangs the kernel.** The vendor 6.1 kernel brings the SD card up in UHS-I
+  SDR104 (150 MHz), then times out enabling the card's SD 6.0 write cache
+  (`mmc1: error -110 writing Cache Enable bit`), never finds the rootfs and waits forever.
+  U-Boot reads the card fine, so it looks like a board that boots but never joins the
+  network. `fixup.scr` removes `sd-uhs-sdr104` from `mmc@fe2b0000` and caps it at 50 MHz.
+- **Serial console.** Debug UART is header pins 8 (TX) / 10 (RX) / 6 (GND), 1500000 baud,
+  3.3 V. Armbian's default `serialcon=ttyS2` prints nothing after U-Boot on this kernel,
+  because the FIQ debugger owns that UART as `ttyFIQ0`.
+- **WiFi** is an AIC8800D80 (module marked Quectel), supported by this build.
+- **mDNS:** the minimal image has no avahi; the networkd drop-in enables it in
+  systemd-resolved instead.
