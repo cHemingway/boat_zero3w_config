@@ -212,6 +212,14 @@ camera_script = files.put(
     mode="755",
 )
 
+# A test stream to a laptop over the LAN/WiFi, without WFB-NG (tools/view-lan-stream plays it).
+files.put(
+    name="Install camera-lan-stream",
+    src=str(REPO / "scripts" / "camera-lan-stream"),
+    dest="/usr/local/bin/camera-lan-stream",
+    mode="755",
+)
+
 # Stream (and optionally record) from boot. Ordered after WFB-NG and rkaiq; until the sensor has
 # bound and the ISP been rebound (camera-rebind) the pipeline fails, and systemd retries it.
 # SIGINT lets gst-launch -e finish the recording cleanly.

@@ -74,11 +74,15 @@ from the board. Re-imaging the board makes a new keypair, so the ground station 
   record (`RECORD_AT_BOOT = False`): recording takes about 9 GB an hour and nothing prunes old files
   yet. By hand: `wfb-camera [RECORD_DIR|none] [STREAM_BPS] [RECORD_BPS]` (defaults `~/recordings`,
   4 Mbit/s, 20 Mbit/s). Stop the service (`sudo systemctl stop wfb-camera`) before using the camera
-  for anything else, such as a LAN stream or the [bench/](bench/) scripts.
+  for anything else, such as the [bench/](bench/) scripts.
 - **Test pattern:** `wfb-test-video [WIDTHxHEIGHT] [FPS] [BITRATE]` (defaults 1280x720, 30, 4M) sends
   an H.264 test pattern into WFB-NG instead. Stop `wfb-camera` first.
 - **HDR:** `HDR = True` in `camera.py` starts the sensor in HDR at boot. `sudo camera-hdr on|off`
   switches until the next reboot; it pauses `wfb-camera` for the switch.
+- **Live stream over WiFi** (for testing, without WFB-NG): `tools/view-lan-stream` on the laptop
+  (needs `ffplay`, from `brew install ffmpeg`). It runs `camera-lan-stream` on the board, aimed back at
+  the laptop, pauses `wfb-camera` and restarts it when the player closes. On the board by hand:
+  `camera-lan-stream [HOST] [BITRATE]` sends 720p RTP to HOST:5600.
 - **Ground station:** the video arrives as RTP on UDP 5600, e.g.
   `gst-launch-1.0 udpsrc port=5600 caps='application/x-rtp,media=video,encoding-name=H264' ! rtph264depay ! avdec_h264 ! autovideosink sync=false`.
 

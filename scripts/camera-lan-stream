@@ -1,0 +1,30 @@
+#!/bin/bash
+# Managed by pyinfra (camera.py). Test stream over the LAN/WiFi, without WFB-NG.
+# Usage: camera-lan-stream [HOST] [BITRATE]   (defaults: the SSH client's address, 4000000)
+# Sends the camera's 720p H.264 as RTP to HOST:5600 (play it with tools/view-lan-stream).
+# Pauses wfb-camera while it runs and starts it again on exit.
+host=${1:-${SSH_CLIENT%% *}}
+bps=${2:-4000000}
+[ -n "$host" ] || { echo "usage: camera-lan-stream HOST [BITRATE]" >&2; exit 2; }
+# Without this v4l2src picks NV12M and every frame is copied (see /usr/local/src/v4l2-contig.c).
+export LD_PRELOAD=/usr/local/lib/v4l2-contig.so
+main=$(media-ctl -d /dev/media0 -e rkisp_mainpath) || exit 1
+self=$(media-ctl -d /dev/media0 -e rkisp_selfpath) || exit 1
+
+was_active=$(systemctl is-active wfb-camera)
+[ "$was_active" = active ] && sudo systemctl stop wfb-camera
+trap '[ "$was_active" = active ] && sudo systemctl start wfb-camera' EXIT
+trap 'kill -INT $gst 2>/dev/null' HUP INT TERM
+
+echo "camera-lan-stream: 720p at $bps bit/s to $host:5600"
+# The main path runs into fakesink because rkaiq only runs 3A while it streams.
+gst-launch-1.0 -e v4l2src device=$self io-mode=dmabuf \
+    ! video/x-raw,format=NV12,width=1280,height=720,framerate=30/1 \
+    ! queue max-size-buffers=4 ! mpph264enc bps=$bps rc-mode=cbr gop=30 \
+    ! h264parse config-interval=-1 ! rtph264pay mtu=1400 pt=96 config-interval=-1 \
+    ! udpsink host=$host port=5600 sync=false \
+    v4l2src device=$main io-mode=dmabuf ! video/x-raw,format=NV12,width=2304,height=1296 \
+    ! fakesink sync=false > >(grep --line-buffered -v "Redistribute latency") &
+gst=$!
+# wait returns early when a trap fires; wait again for gst-launch to finish.
+wait $gst; wait $gst 2>/dev/null

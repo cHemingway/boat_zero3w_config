@@ -1,0 +1,23 @@
+#!/bin/bash
+# Play the boat camera on this machine over the LAN/WiFi, without WFB-NG.
+# Usage: tools/view-lan-stream [BOAT_HOST]   (default boat-zero3w.local; needs ffplay)
+# Starts camera-lan-stream on the board, aimed back at this machine, and stops it (which restarts
+# wfb-camera) when the player closes.
+boat=${1:-boat-zero3w.local}
+tmp=$(mktemp -d); sdp=$tmp/stream.sdp
+printf 'v=0\nc=IN IP4 0.0.0.0\nm=video 5600 RTP/AVP 96\na=rtpmap:96 H264/90000\na=fmtp:96 packetization-mode=1\n' > "$sdp"
+# -4: the board streams to the SSH client's address, and over mDNS that would be IPv6 link-local.
+# -tt: closing the connection hangs up the board's script, so it stops cleanly.
+ssh -4 -tt "$boat" camera-lan-stream > "$tmp/log" 2>&1 &
+ssh_pid=$!
+trap 'kill $ssh_pid 2>/dev/null; wait $ssh_pid; rm -r "$tmp"' EXIT
+# ffplay gives up if it starts before the first keyframe, so wait for the board's pipeline.
+for _ in $(seq 40); do
+    grep -q 'Setting pipeline to PLAYING' "$tmp/log" && break
+    kill -0 $ssh_pid 2>/dev/null || { cat "$tmp/log"; exit 1; }
+    sleep 0.25
+done
+cat "$tmp/log"
+sleep 1
+ffplay -hide_banner -loglevel warning -window_title boat -protocol_whitelist file,udp,rtp \
+    -fflags nobuffer -flags low_delay -framedrop "$sdp"

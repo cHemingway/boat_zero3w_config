@@ -76,7 +76,8 @@ without a Linux VM. It writes:
 - **BPF JIT** on, for WFB-NG's RX filter.
 
 Video goes into WFB-NG as RTP on UDP 5602. [scripts/](../scripts/) holds the two sources:
-`wfb-test-video` and `wfb-camera`.
+`wfb-test-video` and `wfb-camera`, plus `camera-lan-stream`, which sends the camera to a laptop over
+the LAN instead, for testing.
 
 ## Video encoding
 
