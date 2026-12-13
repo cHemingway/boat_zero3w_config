@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Generate board-changes.svg: what this repo adds on top of stock Armbian.
+"""Generate architecture.svg: what this repo adds on top of stock Armbian.
 Rows: where it sits on the board. Columns: what it's for. Colour: which script installs it.
 Arrows: what runs, loads or reads what. Boxes in a cell are stacked in the order given, so a box that
 runs another sits at the edge of its cell nearest the other, keeping the arrow short.
 
-Edit ROWS and LINKS when a deploy changes, then run: docs/board-changes.py
+Edit ROWS and LINKS when a deploy changes, then run: docs/architecture.py
 """
 from html import escape
 from pathlib import Path
