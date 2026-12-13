@@ -5,7 +5,8 @@ Run from this folder (add --use-sudo-password if sudo asks for one):
     pyinfra inventory.py camera.py
 
 Needs ../rkaiq/build.sh run first. Installs:
-- imx708_boat, the sensor driver with a native 2304x1296 mode (../camera/imx708-dkms), via DKMS;
+- imx708_boat, the sensor driver with a native 2304x1296 mode (../camera/imx708-dkms), via DKMS,
+  starting in the sensor's own HDR mode if HDR is set below;
 - the device-tree overlay ../camera/radxa-zero3-imx708.dts (sensor, CSI D-PHY, ISP), as an
   Armbian user overlay;
 - Rockchip's rkaiq 3A engine and its IQ (tuning) files, run as the rkaiq_3A service.
@@ -26,6 +27,9 @@ config.SUDO = True
 
 REPO = Path(__file__).resolve().parent.parent
 OVERLAY = "radxa-zero3-imx708"
+# The IMX708's on-sensor HDR: three exposures merged into one tone-mapped frame, up to 30 fps.
+# Switch at runtime with camera-hdr (until the next boot).
+HDR = True
 
 apt.packages(
     name="Install overlay and V4L2 tools",
@@ -126,9 +130,39 @@ ACTION=="bind", SUBSYSTEM=="i2c", DRIVER=="imx708-boat", RUN+="/usr/local/sbin/c
 )
 server.shell(name="Reload udev rules", commands=["udevadm control --reload"], _if=any_changed(rebind, rule))
 
+# rkaiq reads the sensor mode's timing only when it starts, so the boot-time mode is set at probe.
+modprobe = files.put(
+    name="Set the camera's boot-time HDR mode",
+    src=StringIO(f"""# Managed by pyinfra (camera.py): start the IMX708 in its on-sensor HDR mode or not.
+options imx708_boat wdr={int(HDR)}
+"""),
+    dest="/etc/modprobe.d/imx708-boat.conf",
+)
+files.put(
+    name="Install camera-hdr",
+    src=StringIO("""#!/bin/sh
+# Managed by pyinfra (camera.py). Usage: camera-hdr on|off (as root, with the camera stopped).
+# Switch the IMX708 between its on-sensor HDR mode and the plain binned mode, both 2304x1296,
+# then restart rkaiq, which reads the mode's timing only when it starts. Lasts until reboot.
+set -e
+case $1 in on) v=1 ;; off) v=0 ;; *) echo "usage: camera-hdr on|off" >&2; exit 2 ;; esac
+for d in /sys/class/video4linux/v4l-subdev*; do
+    grep -q imx708 "$d/name" && sd=/dev/${d##*/}
+done
+[ -n "$sd" ] || { echo "camera-hdr: no IMX708 subdev" >&2; exit 1; }
+# v4l2-ctl exits non-zero on this kernel even when it worked (no VIDIOC_SUBDEV_S_CLIENT_CAP): check.
+v4l2-ctl -d "$sd" --set-ctrl wide_dynamic_range=$v >/dev/null 2>&1 || true
+v4l2-ctl -d "$sd" --get-ctrl wide_dynamic_range 2>/dev/null | grep -q ": $v$" || {
+    echo "camera-hdr: couldn't switch (camera streaming?)" >&2; exit 1; }
+systemctl restart rkaiq_3A.service
+"""),
+    dest="/usr/local/sbin/camera-hdr",
+    mode="755",
+)
+
 server.reboot(
     name="Reboot to load the camera overlay",
-    _if=any_changed(compiled, env, dkms_built, rebind, rule),
+    _if=any_changed(compiled, env, dkms_built, rebind, rule, modprobe),
 )
 
 # --- rkaiq (3A: exposure, white balance, lens shading...) ----------------------------------

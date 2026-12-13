@@ -9,9 +9,42 @@ mode is also moved first, making it the default: the full-resolution mode is too
 Also honours the standard DT 'rotation = <180>' for an upside-down sensor: it reads out rotated and
 reports BGGR, because the flips move the IMX708's colour filter phase (RGGB reads out as BGGR).
 
+Adds the Pi driver's V4L2_CID_WIDE_DYNAMIC_RANGE control for the sensor's own HDR: the sensor
+merges three exposures (ratio 4) and outputs one tone-mapped 2304x1296 frame at up to 30 fps. The
+HDR mode had the same wrong 1920x1080 size, and claimed HDR_X3, which would have told the ISP to
+expect three frames; it is now NO_HDR to the ISP, and the control swaps between it and the binned
+mode of the same size while not streaming. The 'wdr' module parameter sets the control's default and
+the mode at probe. Setting PIXEL_RATE and HBLANK for a new mode no longer fails while the sensor is
+powered (rkaiq keeps it powered), which left them at the old mode's values.
+
 --- a/imx708.c
 +++ b/imx708.c
-@@ -666,56 +666,60 @@
+@@ -30,6 +30,11 @@
+ static int debug = 0;
+ module_param(debug, int, 0644);
+ 
++/* On-sensor HDR at probe: rkaiq reads the mode's timing when it starts, so set it here to keep. */
++static bool wdr;
++module_param(wdr, bool, 0444);
++MODULE_PARM_DESC(wdr, "Start in the on-sensor HDR mode (WIDE_DYNAMIC_RANGE control's default)");
++
+ #define IMX708_REG_VALUE_08BIT		1
+ #define IMX708_REG_VALUE_16BIT		2
+ 
+@@ -178,6 +183,12 @@
+ 	u32 exposure_lines_step;
+ 
+ 	u32 hdr_mode;
++
++	/*
++	 * On-sensor HDR (V4L2_CID_WIDE_DYNAMIC_RANGE): the sensor merges its exposures and
++	 * outputs one tone-mapped frame, so the ISP sees an ordinary linear (NO_HDR) mode.
++	 */
++	bool wdr;
+ };
+ 
+ /* Default PDAF pixel correction gains */
+@@ -666,66 +677,73 @@
  static const struct imx708_mode supported_modes[] = {
  	{
  		.bus_fmt = MEDIA_BUS_FMT_SRGGB10_1X10,
@@ -96,7 +129,34 @@ reports BGGR, because the flips move the IMX708's colour filter phase (RGGB read
  		.hdr_mode = NO_HDR,
  	},
  	{
-@@ -813,6 +817,8 @@
+ 		.bus_fmt = MEDIA_BUS_FMT_SRGGB10_1X10,
+-		/* There's only one HDR mode, which is 2x2 downscaled */
+-		.width = 1920,
+-		.height = 1080,
++		/*
++		 * There's only one HDR mode, which is 2x2 downscaled: 2304x1296 like the binned
++		 * mode (regs 0x034C/0x034E), at 30.0 fps at vblank_min.
++		 */
++		.width = 2304,
++		.height = 1296,
+ 		.max_fps = {
+ 			.numerator = 10000,
+-			.denominator = 310000,
++			.denominator = 300000,
+ 		},
+ 		.line_length_pix = 0x1460,
+ 		.crop = {
+@@ -743,7 +761,8 @@
+ 		.pixel_rate = 777600000,
+ 		.exposure_lines_min = 8 * IMX708_HDR_EXPOSURE_RATIO * IMX708_HDR_EXPOSURE_RATIO,
+ 		.exposure_lines_step = 2 * IMX708_HDR_EXPOSURE_RATIO * IMX708_HDR_EXPOSURE_RATIO,
+-		.hdr_mode = HDR_X3,
++		.hdr_mode = NO_HDR,
++		.wdr = true,
+ 	},
+ 	{
+ 		.bus_fmt = MEDIA_BUS_FMT_SRGGB10_1X10,
+@@ -813,6 +832,8 @@
  
  struct imx708 {
  	struct i2c_client	*client;
@@ -105,7 +165,15 @@ reports BGGR, because the flips move the IMX708's colour filter phase (RGGB read
  	struct clk *inclk;
  	struct gpio_desc *reset_gpio;
  
-@@ -942,6 +948,15 @@
+@@ -835,6 +856,7 @@
+ 		struct v4l2_ctrl *hflip;
+ 		struct v4l2_ctrl *vflip;
+ 	};
++	struct v4l2_ctrl *wdr;
+ 
+ 	/*
+ 	 * Mutex for serialized access:
+@@ -942,6 +964,15 @@
  	return 0;
  }
  
@@ -121,7 +189,7 @@ reports BGGR, because the flips move the IMX708's colour filter phase (RGGB read
  #ifdef CONFIG_VIDEO_V4L2_SUBDEV_API
  static int imx708_open(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
  {
-@@ -953,7 +968,7 @@
+@@ -953,7 +984,7 @@
  
  	try_fmt_img->width = supported_modes[0].width;
  	try_fmt_img->height = supported_modes[0].height;
@@ -130,7 +198,47 @@ reports BGGR, because the flips move the IMX708's colour filter phase (RGGB read
  	try_fmt_img->field = V4L2_FIELD_NONE;
  
  	mutex_unlock(&imx708->mutex);
-@@ -1108,8 +1123,8 @@
+@@ -1025,6 +1056,12 @@
+ 				IMX708_REG_VALUE_08BIT, imx708->long_exp_shift);
+ }
+ 
++/* Whether a mode matches the WIDE_DYNAMIC_RANGE control, which picks the HDR or non-HDR modes. */
++static bool imx708_mode_usable(struct imx708 *imx708, const struct imx708_mode *mode)
++{
++	return mode->wdr == (imx708->wdr && imx708->wdr->val);
++}
++
+ static void imx708_set_framing_limits(struct imx708 *imx708)
+ {
+ 	const struct imx708_mode *mode = imx708->cur_mode;
+@@ -1064,6 +1101,26 @@
+ 		 */
+ 		imx708_adjust_exposure_range(imx708, ctrl);
+ 		break;
++	case V4L2_CID_WIDE_DYNAMIC_RANGE:
++		/*
++		 * Swap to the mode of the same size on the other side (grabbed while
++		 * streaming). It sets no registers: the mode's are written at stream on.
++		 */
++		if (imx708->cur_mode->wdr != !!ctrl->val) {
++			unsigned int i;
++
++			for (i = 0; i < imx708->cfg_num; i++) {
++				if (supported_modes[i].wdr == !!ctrl->val &&
++				    supported_modes[i].width == imx708->cur_mode->width &&
++				    supported_modes[i].height == imx708->cur_mode->height)
++					break;
++			}
++			if (i == imx708->cfg_num)
++				return -EINVAL;
++			imx708->cur_mode = &supported_modes[i];
++			imx708_set_framing_limits(imx708);
++		}
++		return 0;
+ 	}
+ 
+ 	/*
+@@ -1108,13 +1165,17 @@
  	case V4L2_CID_HFLIP:
  	case V4L2_CID_VFLIP:
  		ret = imx708_write_reg(imx708, IMX708_REG_ORIENTATION, 1,
@@ -141,7 +249,16 @@ reports BGGR, because the flips move the IMX708's colour filter phase (RGGB read
  		break;
  	case V4L2_CID_VBLANK:
  		ret = imx708_set_frame_length(imx708,
-@@ -1153,7 +1168,7 @@
+ 					      imx708->cur_mode->height + ctrl->val);
+ 		break;
++	case V4L2_CID_PIXEL_RATE:
++	case V4L2_CID_HBLANK:
++		/* Read-only, set from the mode: nothing to write (rkaiq keeps the sensor powered). */
++		break;
+ 	default:
+ 		dev_info(&client->dev,
+ 			 "ctrl(id:0x%x,val:0x%x) is not handled\n",
+@@ -1153,7 +1214,7 @@
  		if (code->index >= imx708->cfg_num)
  			return -EINVAL;
  
@@ -150,16 +267,42 @@ reports BGGR, because the flips move the IMX708's colour filter phase (RGGB read
  
  	return 0;
  }
-@@ -1168,7 +1183,7 @@
- 		if (fse->index >= imx708->cfg_num)
+@@ -1165,16 +1226,28 @@
+ 	struct imx708 *imx708 = to_imx708(sd);
+ 
+ 
+-		if (fse->index >= imx708->cfg_num)
++		const struct imx708_mode *mode = NULL;
++		unsigned int i, n = 0;
++
++		/* Only the modes the WIDE_DYNAMIC_RANGE control allows. */
++		for (i = 0; i < imx708->cfg_num; i++) {
++			if (!imx708_mode_usable(imx708, &supported_modes[i]))
++				continue;
++			if (n++ == fse->index) {
++				mode = &supported_modes[i];
++				break;
++			}
++		}
++		if (!mode)
  			return -EINVAL;
  
 -		if (fse->code != supported_modes[fse->index].bus_fmt)
-+		if (fse->code != imx708_code(imx708, supported_modes[fse->index].bus_fmt))
++		if (fse->code != imx708_code(imx708, mode->bus_fmt))
  			return -EINVAL;
  
- 		fse->min_width = supported_modes[fse->index].width;
-@@ -1199,7 +1214,7 @@
+-		fse->min_width = supported_modes[fse->index].width;
+-		fse->max_width = fse->min_width;;
+-		fse->min_height = supported_modes[fse->index].height;
+-		fse->max_height = fse->min_height;;
++		fse->min_width = mode->width;
++		fse->max_width = fse->min_width;
++		fse->min_height = mode->height;
++		fse->max_height = fse->min_height;
+ 
+ 	return 0;
+ }
+@@ -1199,7 +1272,7 @@
  	} else {
  		fmt->format.width = mode->width;
  		fmt->format.height = mode->height;
@@ -168,8 +311,12 @@ reports BGGR, because the flips move the IMX708's colour filter phase (RGGB read
  		fmt->format.field = V4L2_FIELD_NONE;
  	}
  
-@@ -1226,7 +1241,7 @@
+@@ -1224,9 +1297,11 @@
+ 	unsigned int i;
+ 
  	for (i = 0; i < imx708->cfg_num; i++) {
++		if (!imx708_mode_usable(imx708, &supported_modes[i]))
++			continue;
  		dist = imx708_get_reso_dist(&supported_modes[i], framefmt);
  		if ((cur_best_fit_dist == -1 || dist < cur_best_fit_dist) &&
 -			supported_modes[i].bus_fmt == framefmt->code) {
@@ -177,7 +324,7 @@ reports BGGR, because the flips move the IMX708's colour filter phase (RGGB read
  			cur_best_fit_dist = dist;
  			cur_best_fit = i;
  		}
-@@ -1246,7 +1261,7 @@
+@@ -1246,7 +1321,7 @@
  
  	mutex_lock(&imx708->mutex);
  	mode = imx708_find_best_fit(imx708,fmt);
@@ -186,7 +333,25 @@ reports BGGR, because the flips move the IMX708's colour filter phase (RGGB read
  	fmt->format.width = mode->width;
  	fmt->format.height = mode->height;
  	fmt->format.field = V4L2_FIELD_NONE;
-@@ -1752,7 +1767,7 @@
+@@ -1386,6 +1461,7 @@
+ 	/* vflip/hflip and hdr mode cannot change during streaming */
+ 	__v4l2_ctrl_grab(imx708->vflip, enable);
+ 	__v4l2_ctrl_grab(imx708->hflip, enable);
++	__v4l2_ctrl_grab(imx708->wdr, enable);
+ 
+ 	mutex_unlock(&imx708->mutex);
+ 
+@@ -1615,7 +1691,8 @@
+ 		for (i = 0; i < imx708->cfg_num; i++) {
+ 			if (w == supported_modes[i].width &&
+ 			    h == supported_modes[i].height &&
+-			    supported_modes[i].hdr_mode == hdr->hdr_mode) {
++			    supported_modes[i].hdr_mode == hdr->hdr_mode &&
++			    imx708_mode_usable(imx708, &supported_modes[i])) {
+ 				imx708->cur_mode = &supported_modes[i];
+ 				break;
+ 			}
+@@ -1752,7 +1829,7 @@
  	if (fie->index >= imx708->cfg_num)
  		return -EINVAL;
  
@@ -195,7 +360,27 @@ reports BGGR, because the flips move the IMX708's colour filter phase (RGGB read
  	fie->width = supported_modes[fie->index].width;
  	fie->height = supported_modes[fie->index].height;
  	fie->interval = supported_modes[fie->index].max_fps;
-@@ -2024,6 +2039,9 @@
+@@ -1858,6 +1935,10 @@
+ 					  V4L2_CID_VFLIP, 0, 1, 1, 0);
+ 	v4l2_ctrl_cluster(2, &imx708->hflip);
+ 
++	/* On-sensor HDR: picks the HDR mode, which has the same size as the binned one. */
++	imx708->wdr = v4l2_ctrl_new_std(ctrl_hdlr, &imx708_ctrl_ops,
++					V4L2_CID_WIDE_DYNAMIC_RANGE, 0, 1, 1, wdr);
++
+ 	v4l2_ctrl_new_std_menu_items(ctrl_hdlr, &imx708_ctrl_ops,
+ 				     V4L2_CID_TEST_PATTERN,
+ 				     ARRAY_SIZE(imx708_test_pattern_menu) - 1,
+@@ -2006,7 +2087,7 @@
+ 	imx708->client = client;
+ 	imx708->cfg_num = ARRAY_SIZE(supported_modes);
+ 	for (i = 0; i < imx708->cfg_num; i++) {
+-		if (hdr_mode == supported_modes[i].hdr_mode) {
++		if (hdr_mode == supported_modes[i].hdr_mode && supported_modes[i].wdr == wdr) {
+ 			imx708->cur_mode = &supported_modes[i];
+ 			break;
+ 		}
+@@ -2024,6 +2105,9 @@
  	if (imx708_check_hwcfg(dev, imx708))
  		return -EINVAL;
  
@@ -205,7 +390,7 @@ reports BGGR, because the flips move the IMX708's colour filter phase (RGGB read
  	/* Get system clock (inclk) */
  	imx708->inclk = devm_clk_get(dev, "xclk");
  	if (IS_ERR(imx708->inclk))
-@@ -2140,14 +2158,14 @@
+@@ -2140,14 +2224,14 @@
  
  #if IS_ENABLED(CONFIG_OF)
  static const struct of_device_id imx708_of_match[] = {
@@ -222,7 +407,7 @@ reports BGGR, because the flips move the IMX708's colour filter phase (RGGB read
  	{ },
  };
  
-@@ -2158,7 +2176,7 @@
+@@ -2158,7 +2242,7 @@
  
  static struct i2c_driver imx708_i2c_driver = {
  	.driver = {
@@ -231,7 +416,7 @@ reports BGGR, because the flips move the IMX708's colour filter phase (RGGB read
  		.of_match_table	= of_match_ptr(imx708_of_match),
  		.pm = &imx708_pm_ops,
  	},
-@@ -2180,5 +2198,5 @@
+@@ -2180,5 +2264,5 @@
  device_initcall_sync(sensor_mod_init);
  module_exit(sensor_mod_exit);
  

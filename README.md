@@ -114,7 +114,8 @@ the Raspberry Pi driver, 2 lanes only). What's needed on top:
   2304x1296 but tells the ISP 1920x1080. The patch also lists that mode first (the default), reports
   its real 56 fps as the nominal rate (rkaiq scales the frame length from it, so the IQ file's 30 fps
   comes out right), and honours DT `rotation = <180>`. Rotated, the IMX708 reads out BGGR, which the
-  driver now reports; rkaiq's own flip (`CISFlip`) would leave the colours swapped. `prepare.sh` fetches the pinned upstream source and applies
+  driver now reports; rkaiq's own flip (`CISFlip`) would leave the colours swapped. It also adds the
+  on-sensor HDR switch (below). `prepare.sh` fetches the pinned upstream source and applies
   `imx708-boat.patch`. The module's own compatible (`sony,imx708-boat`) keeps the built-in driver off
   the sensor. `build.sh` compiles it in a container against the board's exact kernel headers, as a
   quick check before DKMS builds it on the board.
@@ -154,6 +155,24 @@ rkaiq only runs 3A (exposure, white balance) while the ISP's **main** path strea
 self path alone leaves the sensor at whatever exposure it last had, so `wfb-camera none` still runs
 the main path, into `fakesink`.
 
+**HDR.** The IMX708 does HDR on the sensor: it takes three exposures at once (ratio 4:1 between
+each), merges them and outputs one tone-mapped 10-bit frame, at 2304x1296 and up to 30 fps. The ISP's
+own HDR (ISP21 merges two frames) isn't involved: to the ISP and rkaiq it's an ordinary linear mode,
+so the existing IQ file works. The driver patch adds the Pi driver's `wide_dynamic_range` control,
+which swaps the binned mode for the HDR mode of the same size. The stock driver's HDR mode had the
+same wrong 1920x1080 size, and claimed three-frame HDR (`HDR_X3`) to the ISP.
+
+`HDR = True` in [pyinfra/camera.py](pyinfra/camera.py) sets the module's `wdr` parameter, so the
+camera starts in HDR at boot. rkaiq reads the mode's timing (pixel rate, line length) only when it
+starts, so the mode has to be right before `rkaiq_3A` starts. `sudo camera-hdr on|off`, with the
+camera stopped, switches until the next reboot and restarts `rkaiq_3A`.
+
+Indoors, window in frame, same settings otherwise: pixels at 250 or above went from 2.3% to 0.35%,
+and the street outside the window and the curtain texture show. HDR looks flatter and slightly less
+saturated: the ISP's gamma and colour matrix are tuned for linear data, and AE meters the
+tone-mapped image. HDR's exposure also moves in steps of 32 lines (0.2 ms), against 2 in the
+binned mode.
+
 **Latency** (720p30 H.264, 4 Mbit/s, to a Mac over home WiFi, ffmpeg decoding). Measured with the
 camera filming a millisecond clock on the Mac's screen, plus per-stage probes:
 
@@ -179,7 +198,12 @@ end-to-end runs also had exposure stuck at 30 ms (the self-path-only 3A problem 
 - **B0310 lens shading.** Regenerate the IQ file with the B0310's own libcamera tuning file
   (`rpi_to_rkaiq.py --tuning ...`), then check a flat white target (corner vs centre brightness and
   tint).
+- **Tune HDR.** The Pi meters HDR exposure from the sensor's own linear histogram, sent in the
+  CSI embedded data, because the tone-mapped image doesn't respond linearly to exposure. Here rkaiq
+  meters the tone-mapped image. A second scene in the IQ file with its own AE target, gamma and
+  saturation for HDR would help; capturing the embedded data needs the sensor's metadata stream
+  routed through the D-PHY (the Rockchip driver doesn't expose it).
 
 - **Upstream the IMX708 mode fix.** Send the `imx708-boat.patch` mode change (2304x1296 instead of
-  1920x1080, listed first) to armbian/linux-rockchip for the built-in `imx708` driver. Once it's in
+  1920x1080, listed first, for both the binned and the HDR mode) to armbian/linux-rockchip for the built-in `imx708` driver. Once it's in
   an Armbian kernel, drop `camera/imx708-dkms/`, the rebind udev rule and the `-boat` compatible.
