@@ -209,6 +209,10 @@ the clock, which a real scene doesn't have, so true glass-to-glass should be nea
 viewer's display delay. That's an inference: the display delay wasn't measured on its own. Those
 end-to-end runs also had exposure stuck at 30 ms (the self-path-only 3A problem above).
 
+HDR doesn't change the board's share. Back-to-back 30 s runs of `bench/camlat.py`, median (p95):
+HDR 27.2 ms (35.9), linear 26.8 ms (35.7). ISP to app was 18.4 ms against 18.3 ms; the encode and
+send stages were the same.
+
 ## TODO
 
 - **Calibrate white balance.** The AWB light-source detection regions in the IQ file come from the
