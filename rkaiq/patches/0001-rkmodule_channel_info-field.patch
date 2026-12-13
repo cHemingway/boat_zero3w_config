@@ -1,0 +1,15 @@
+The 6.1 kernel's rk-camera-module.h added 'field' to struct rkmodule_channel_info;
+without it RKMODULE_GET_CHANNEL_INFO has a different ioctl number than the kernel's.
+
+diff --git a/rkaiq/include/common/rk-camera-module.h b/rkaiq/include/common/rk-camera-module.h
+index 72d9eab..069e88e 100644
+--- a/rkaiq/include/common/rk-camera-module.h
++++ b/rkaiq/include/common/rk-camera-module.h
+@@ -662,6 +662,7 @@ struct rkmodule_channel_info {
+ 	__u32 bus_fmt;
+ 	__u32 data_type;
+ 	__u32 data_bit;
++	__u32 field;
+ } __attribute__ ((packed));
+ 
+ /*

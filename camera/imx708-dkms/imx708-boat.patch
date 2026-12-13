@@ -1,0 +1,241 @@
+Native 2304x1296 binned mode for Rockchip's IMX708 driver, under its own compatible
+(sony,imx708-boat) so the built-in imx708 driver leaves the sensor to this module.
+
+The driver's "1920x1080" mode programs the sensor for 2304x1296 of the whole array (0x034C/0x034E)
+but reported 1920x1080, so the ISP was set up for a smaller frame than it got. The ISP now gets the
+full binned frame and scales it itself: main path for recording, self path for streaming. The
+mode is also moved first, making it the default: the full-resolution mode is too wide for the ISP.
+
+Also honours the standard DT 'rotation = <180>' for an upside-down sensor: it reads out rotated and
+reports BGGR, because the flips move the IMX708's colour filter phase (RGGB reads out as BGGR).
+
+--- a/imx708.c
++++ b/imx708.c
+@@ -666,56 +666,60 @@
+ static const struct imx708_mode supported_modes[] = {
+ 	{
+ 		.bus_fmt = MEDIA_BUS_FMT_SRGGB10_1X10,
+-		/* Full resolution. */
+-		.width = 4608,
+-		.height = 2592,
++		/* First, so it is the default mode. Regular 2x2 binned: the whole array, 2304x1296 (regs 0x034C/0x034E). */
++		.width = 2304,
++		.height = 1296,
++		/*
++		 * The rate at vblank_min (56 fps): rkaiq takes the VBLANK minimum as the frame
++		 * length at this rate and scales from it to the IQ file's frame rate.
++		 */
+ 		.max_fps = {
+ 			.numerator = 10000,
+-			.denominator = 140000,
++			.denominator = 560200,
+ 		},
+-		.line_length_pix = 0x3d20,
++		.line_length_pix = 0x1e90,
+ 		.crop = {
+ 			.left = IMX708_PIXEL_ARRAY_LEFT,
+ 			.top = IMX708_PIXEL_ARRAY_TOP,
+ 			.width = 4608,
+ 			.height = 2592,
+ 		},
+-		.vblank_min = 58,
+-		.vblank_default = 58,
++		.vblank_min = 40,
++		.vblank_default = 1198,
+ 		.reg_list = {
+-			.num_of_regs = ARRAY_SIZE(mode_4608x2592_regs),
+-			.regs = mode_4608x2592_regs,
++			.num_of_regs = ARRAY_SIZE(mode_2x2binned_regs),
++			.regs = mode_2x2binned_regs,
+ 		},
+-		.pixel_rate = 595200000,
+-		.exposure_lines_min = 8,
+-		.exposure_lines_step = 1,
++		.pixel_rate = 585600000,
++		.exposure_lines_min = 4,
++		.exposure_lines_step = 2,
+ 		.hdr_mode = NO_HDR,
+ 	},
+ 	{
+ 		.bus_fmt = MEDIA_BUS_FMT_SRGGB10_1X10,
+-		/* regular 2x2 binned. */
+-		.width = 1920,
+-		.height = 1080,
++		/* Full resolution. */
++		.width = 4608,
++		.height = 2592,
+ 		.max_fps = {
+ 			.numerator = 10000,
+-			.denominator = 660000,
++			.denominator = 140000,
+ 		},
+-		.line_length_pix = 0x1e90,
++		.line_length_pix = 0x3d20,
+ 		.crop = {
+ 			.left = IMX708_PIXEL_ARRAY_LEFT,
+ 			.top = IMX708_PIXEL_ARRAY_TOP,
+ 			.width = 4608,
+ 			.height = 2592,
+ 		},
+-		.vblank_min = 40,
+-		.vblank_default = 1198,
++		.vblank_min = 58,
++		.vblank_default = 58,
+ 		.reg_list = {
+-			.num_of_regs = ARRAY_SIZE(mode_2x2binned_regs),
+-			.regs = mode_2x2binned_regs,
++			.num_of_regs = ARRAY_SIZE(mode_4608x2592_regs),
++			.regs = mode_4608x2592_regs,
+ 		},
+-		.pixel_rate = 585600000,
+-		.exposure_lines_min = 4,
+-		.exposure_lines_step = 2,
++		.pixel_rate = 595200000,
++		.exposure_lines_min = 8,
++		.exposure_lines_step = 1,
+ 		.hdr_mode = NO_HDR,
+ 	},
+ 	{
+@@ -813,6 +817,8 @@
+ 
+ struct imx708 {
+ 	struct i2c_client	*client;
++	/* Mounted upside down (DT rotation = <180>): read out rotated, report BGGR. */
++	bool rotate180;
+ 	struct clk *inclk;
+ 	struct gpio_desc *reset_gpio;
+ 
+@@ -942,6 +948,15 @@
+ 	return 0;
+ }
+ 
++/*
++ * The sensor's flips move the colour filter phase: rotated 180 degrees its RGGB array reads out
++ * as BGGR. The flip controls stay as they were (and must stay off); only DT rotation applies.
++ */
++static u32 imx708_code(struct imx708 *imx708, u32 code)
++{
++	return imx708->rotate180 ? MEDIA_BUS_FMT_SBGGR10_1X10 : code;
++}
++
+ #ifdef CONFIG_VIDEO_V4L2_SUBDEV_API
+ static int imx708_open(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
+ {
+@@ -953,7 +968,7 @@
+ 
+ 	try_fmt_img->width = supported_modes[0].width;
+ 	try_fmt_img->height = supported_modes[0].height;
+-	try_fmt_img->code =  supported_modes[0].bus_fmt;
++	try_fmt_img->code = imx708_code(imx708, supported_modes[0].bus_fmt);
+ 	try_fmt_img->field = V4L2_FIELD_NONE;
+ 
+ 	mutex_unlock(&imx708->mutex);
+@@ -1108,8 +1123,8 @@
+ 	case V4L2_CID_HFLIP:
+ 	case V4L2_CID_VFLIP:
+ 		ret = imx708_write_reg(imx708, IMX708_REG_ORIENTATION, 1,
+-				       imx708->hflip->val |
+-				       imx708->vflip->val << 1);
++				       (imx708->hflip->val | imx708->vflip->val << 1) ^
++				       (imx708->rotate180 ? 3 : 0));
+ 		break;
+ 	case V4L2_CID_VBLANK:
+ 		ret = imx708_set_frame_length(imx708,
+@@ -1153,7 +1168,7 @@
+ 		if (code->index >= imx708->cfg_num)
+ 			return -EINVAL;
+ 
+-	code->code = supported_modes[code->index].bus_fmt;
++	code->code = imx708_code(imx708, supported_modes[code->index].bus_fmt);
+ 
+ 	return 0;
+ }
+@@ -1168,7 +1183,7 @@
+ 		if (fse->index >= imx708->cfg_num)
+ 			return -EINVAL;
+ 
+-		if (fse->code != supported_modes[fse->index].bus_fmt)
++		if (fse->code != imx708_code(imx708, supported_modes[fse->index].bus_fmt))
+ 			return -EINVAL;
+ 
+ 		fse->min_width = supported_modes[fse->index].width;
+@@ -1199,7 +1214,7 @@
+ 	} else {
+ 		fmt->format.width = mode->width;
+ 		fmt->format.height = mode->height;
+-		fmt->format.code = mode->bus_fmt;
++		fmt->format.code = imx708_code(imx708, mode->bus_fmt);
+ 		fmt->format.field = V4L2_FIELD_NONE;
+ 	}
+ 
+@@ -1226,7 +1241,7 @@
+ 	for (i = 0; i < imx708->cfg_num; i++) {
+ 		dist = imx708_get_reso_dist(&supported_modes[i], framefmt);
+ 		if ((cur_best_fit_dist == -1 || dist < cur_best_fit_dist) &&
+-			supported_modes[i].bus_fmt == framefmt->code) {
++			imx708_code(imx708, supported_modes[i].bus_fmt) == framefmt->code) {
+ 			cur_best_fit_dist = dist;
+ 			cur_best_fit = i;
+ 		}
+@@ -1246,7 +1261,7 @@
+ 
+ 	mutex_lock(&imx708->mutex);
+ 	mode = imx708_find_best_fit(imx708,fmt);
+-	fmt->format.code = mode->bus_fmt;
++	fmt->format.code = imx708_code(imx708, mode->bus_fmt);
+ 	fmt->format.width = mode->width;
+ 	fmt->format.height = mode->height;
+ 	fmt->format.field = V4L2_FIELD_NONE;
+@@ -1752,7 +1767,7 @@
+ 	if (fie->index >= imx708->cfg_num)
+ 		return -EINVAL;
+ 
+-	fie->code = supported_modes[fie->index].bus_fmt;
++	fie->code = imx708_code(imx708, supported_modes[fie->index].bus_fmt);
+ 	fie->width = supported_modes[fie->index].width;
+ 	fie->height = supported_modes[fie->index].height;
+ 	fie->interval = supported_modes[fie->index].max_fps;
+@@ -2024,6 +2039,9 @@
+ 	if (imx708_check_hwcfg(dev, imx708))
+ 		return -EINVAL;
+ 
++	if (!fwnode_property_read_u32(dev_fwnode(dev), "rotation", &i) && i == 180)
++		imx708->rotate180 = true;
++
+ 	/* Get system clock (inclk) */
+ 	imx708->inclk = devm_clk_get(dev, "xclk");
+ 	if (IS_ERR(imx708->inclk))
+@@ -2140,14 +2158,14 @@
+ 
+ #if IS_ENABLED(CONFIG_OF)
+ static const struct of_device_id imx708_of_match[] = {
+-	{ .compatible = "sony,imx708" },
++	{ .compatible = "sony,imx708-boat" },
+ 	{ /* sentinel */ }
+ };
+ MODULE_DEVICE_TABLE(of, imx708_of_match);
+ #endif
+ 
+ static const struct i2c_device_id imx708_match_id[] = {
+-	{ "sony,imx708", 0 },
++	{ "imx708-boat", 0 },
+ 	{ },
+ };
+ 
+@@ -2158,7 +2176,7 @@
+ 
+ static struct i2c_driver imx708_i2c_driver = {
+ 	.driver = {
+-		.name = "imx708",
++		.name = "imx708-boat",
+ 		.of_match_table	= of_match_ptr(imx708_of_match),
+ 		.pm = &imx708_pm_ops,
+ 	},
+@@ -2180,5 +2198,5 @@
+ device_initcall_sync(sensor_mod_init);
+ module_exit(sensor_mod_exit);
+ 
+-MODULE_DESCRIPTION("Sony IMX708 sensor driver");
++MODULE_DESCRIPTION("Sony IMX708 sensor driver (native 2304x1296 binned mode)");
+ MODULE_LICENSE("GPL v2");
+\ No newline at end of file

@@ -10,3 +10,9 @@ __pycache__/
 *.key
 # Rockchip MPP/RGA/GStreamer .debs built by rockchip-gst/build.sh
 rockchip-gst/out/
+# rkaiq .deb built by rkaiq/build.sh
+rkaiq/out/
+# Downloads cached by camera/tools/rpi_to_rkaiq.py
+camera/tools/.cache/
+# imx708-boat module and headers fetched by camera/imx708-dkms/build.sh
+camera/imx708-dkms/out/

@@ -91,3 +91,71 @@ The second encoder (VEPU2) is JPEG-only in practice on the RK3566, so both strea
 The 2304x1296 rows (`matrix-1296.sh`, clip from `make-clips.sh`) are the IMX708's full binned frame.
 Run flat out, that pair takes about 24 s for 30 s of video, so the encoder tops out near 37 fps at
 this size. 30 fps leaves headroom. H.264 at this size needs level 5.1.
+
+## Camera: Arducam B0310 (IMX708) through the ISP
+
+The vendor kernel already has the sensor driver built in (`CONFIG_VIDEO_IMX708=y`: Rockchip's port of
+the Raspberry Pi driver, 2 lanes only). What's needed on top:
+
+- [camera/radxa-zero3-imx708.dts](camera/radxa-zero3-imx708.dts): overlay wiring the sensor (I²C2 at
+  0x1a, CSI D-PHY0) to the ISP. Its module and lens names pick the IQ file.
+- [rkaiq/build.sh](rkaiq/build.sh): builds Rockchip's 3A engine (rkaiq) for the RK356x ISP as a .deb, in
+  the same arm64 container setup as `rockchip-gst/`. It uses Khadas' copy of the 6.1 SDK's rkaiq,
+  because its ISP21 parameter header matches this kernel's. The 5.10-era rkaiq builds (Radxa's .deb and
+  others) don't match it. One patch brings `rk-camera-module.h` up to date.
+- [camera/tools/rpi_to_rkaiq.py](camera/tools/rpi_to_rkaiq.py): writes
+  [camera/iq/imx708_arducam-b0310_m12-120.json](camera/iq/) from a libcamera tuning file. It fills in
+  sensor gain and exposure, black level, AWB gains, CCMs and lens shading (the ALSC tables resampled to
+  the ISP's 17x17 grid). The AWB detection regions still come from the template sensor and need
+  calibrating with raw captures. Defaults to libcamera's `imx708_wide.json`; pass the B0310's own
+  tuning file with `--tuning` for its lens.
+- [camera/imx708-dkms/](camera/imx708-dkms/): the driver as the `imx708_boat` DKMS module, for a
+  native 2304x1296 binned mode. The stock driver's "1920x1080" mode programs the sensor for
+  2304x1296 but tells the ISP 1920x1080. The patch also lists that mode first (the default), reports
+  its real 56 fps as the nominal rate (rkaiq scales the frame length from it, so the IQ file's 30 fps
+  comes out right), and honours DT `rotation = <180>`. Rotated, the IMX708 reads out BGGR, which the
+  driver now reports; rkaiq's own flip (`CISFlip`) would leave the colours swapped. `prepare.sh` fetches the pinned upstream source and applies
+  `imx708-boat.patch`. The module's own compatible (`sony,imx708-boat`) keeps the built-in driver off
+  the sensor. `build.sh` compiles it in a container against the board's exact kernel headers, as a
+  quick check before DKMS builds it on the board.
+- [camera/v4l2-contig/v4l2-contig.c](camera/v4l2-contig/v4l2-contig.c): an `LD_PRELOAD` shim that hides
+  V4L2's multi-planar formats. The ISP offers NV12 and NV12M, and GStreamer's `v4l2src` always picks
+  NV12M. Y and UV then land in separate buffers, so the MPP encoder copied every frame on the CPU
+  (and dropped frames). With the shim the encoders take the ISP's buffers directly.
+- [pyinfra/camera.py](pyinfra/camera.py): installs the DKMS driver, the overlay (reboots once), rkaiq,
+  the IQ files, the `rkaiq_3A` service, the rebind rule below, the shim and `wfb-camera`.
+
+```bash
+rkaiq/build.sh
+camera/tools/rpi_to_rkaiq.py
+cd pyinfra && pyinfra inventory.py camera.py
+```
+
+**Late sensor module.** The vendor ISP driver stops waiting for missing sensors at the end of kernel
+init (`rkisp_clr_unready_dev`, a `late_initcall_sync`) and sets up its media graph without them.
+Modules always load after that, so `imx708_boat` never got linked in. A udev rule
+(`90-camera-rebind.rules`) runs `/usr/local/sbin/camera-rebind` when the driver binds to the
+sensor. That script rebinds the CSI D-PHY and ISP drivers and restarts `rkaiq_3A`. Images that build
+sensor drivers into the kernel don't hit this.
+
+**Recording and streaming.** The ISP takes the full 2304x1296 frame. Its main path feeds recording
+at that size; its self path, with its own hardware scaler, gives 720p for WFB-NG. So no RGA and no
+CPU work. `wfb-camera [RECORD_DIR|none] [STREAM_BPS] [RECORD_BPS]` runs both: 720p30 H.264 CBR
+(default 4 Mbit/s) into WFB-NG, and 2304x1296p30 H.265 (default 20 Mbit/s) into a timestamped
+MPEG-TS file under `~/recordings`. MPEG-TS is used so a recording survives a power cut.
+
+Live camera, 30 s run: 912 frames recorded (30.0 fps), RKVENC 61% average (66% peak), CPU 16%,
+55 °C peak, 0 WFB packets dropped.
+
+## TODO
+
+- **Calibrate white balance.** The AWB light-source detection regions in the IQ file come from the
+  template sensor (OV13850). Indoors the image is slightly cool. Calibrating needs raw captures of a
+  grey card under several lights, with Rockchip's tuning tool.
+- **B0310 lens shading.** Regenerate the IQ file with the B0310's own libcamera tuning file
+  (`rpi_to_rkaiq.py --tuning ...`), then check a flat white target (corner vs centre brightness and
+  tint).
+
+- **Upstream the IMX708 mode fix.** Send the `imx708-boat.patch` mode change (2304x1296 instead of
+  1920x1080, listed first) to armbian/linux-rockchip for the built-in `imx708` driver. Once it's in
+  an Armbian kernel, drop `camera/imx708-dkms/`, the rebind udev rule and the `-boat` compatible.

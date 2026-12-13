@@ -1,0 +1,177 @@
+// Arducam B0310 (Sony IMX708, fixed-focus M12) on the Radxa ZERO 3W camera connector, through
+// the RK3566 ISP. Based on Armbian's radxa-zero3-rpi-camera-v2.dts (same connector wiring) with
+// the sensor node from rk3576-recomputer-som-cam1-i2c6-m3.dtsi. Driver: drivers/media/i2c/imx708.c
+// (Rockchip's port of the Raspberry Pi driver), as the imx708_boat module from ../camera/imx708-dkms:
+// its own compatible keeps the built-in imx708 driver off the sensor. 2 lanes only.
+//
+// rkaiq looks for /etc/iqfiles/imx708_<camera-module-name>_<camera-module-lens-name>.json.
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/pinctrl/rockchip.h>
+
+/ {
+	metadata {
+		title = "Arducam B0310 IMX708 camera";
+		compatible = "radxa,zero3";
+		category = "camera";
+		exclusive = "csi2_dphy0";
+		description = "Sony IMX708 (Arducam B0310) on the CSI connector, 2 lanes, via the ISP.";
+	};
+
+	fragment@0 {
+		target-path = "/";
+
+		__overlay__ {
+			// The module has its own 24 MHz oscillator, enabled with the sensor's power.
+			clk_cam_24m: external-camera-clock-24m {
+				status = "okay";
+				compatible = "fixed-clock";
+				clock-frequency = <24000000>;
+				clock-output-names = "clk_cam_24m";
+				#clock-cells = <0>;
+			};
+
+			// Connector power-enable line.
+			camera_pwdn_gpio: camera-pwdn-gpio {
+				status = "okay";
+				compatible = "regulator-fixed";
+				regulator-name = "camera_pwdn_gpio";
+				regulator-always-on;
+				regulator-boot-on;
+				enable-active-high;
+				gpio = <&gpio3 RK_PC6 GPIO_ACTIVE_HIGH>;
+			};
+		};
+	};
+
+	fragment@1 {
+		target = <&i2c2>;
+
+		__overlay__ {
+			status = "okay";
+			pinctrl-names = "default";
+			pinctrl-0 = <&i2c2m1_xfer>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			camera_imx708: camera-imx708@1a {
+				status = "okay";
+				compatible = "sony,imx708-boat";
+				reg = <0x1a>;
+				clocks = <&clk_cam_24m>;
+				clock-names = "xclk";
+				rockchip,camera-module-index = <0>;
+				rockchip,camera-module-facing = "back";
+				rockchip,camera-module-name = "arducam-b0310";
+				rockchip,camera-module-lens-name = "m12-120";
+				// Mounted upside down on the boat: the driver reads out rotated (and reports
+				// the Bayer order that gives), so rkaiq's own flip (CISFlip) stays 0.
+				rotation = <180>;
+
+				port {
+					ucam_out0: endpoint {
+						remote-endpoint = <&mipi_in_ucam0>;
+						data-lanes = <1 2>;
+						link-frequencies = /bits/ 64 <450000000>;
+					};
+				};
+			};
+		};
+	};
+
+	fragment@2 {
+		target = <&csi2_dphy_hw>;
+
+		__overlay__ {
+			status = "okay";
+		};
+	};
+
+	fragment@3 {
+		target = <&csi2_dphy0>;
+
+		__overlay__ {
+			status = "okay";
+
+			ports {
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				port@0 {
+					reg = <0>;
+					#address-cells = <1>;
+					#size-cells = <0>;
+
+					mipi_in_ucam0: endpoint@1 {
+						reg = <1>;
+						remote-endpoint = <&ucam_out0>;
+						data-lanes = <1 2>;
+					};
+				};
+
+				port@1 {
+					reg = <1>;
+					#address-cells = <1>;
+					#size-cells = <0>;
+
+					dphy0_out: endpoint@1 {
+						reg = <1>;
+						remote-endpoint = <&isp0_in>;
+					};
+				};
+			};
+		};
+	};
+
+	fragment@4 {
+		target = <&rkisp_vir0>;
+
+		__overlay__ {
+			status = "okay";
+
+			port {
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				isp0_in: endpoint@0 {
+					reg = <0>;
+					remote-endpoint = <&dphy0_out>;
+				};
+			};
+		};
+	};
+
+	fragment@5 {
+		target = <&rkisp>;
+
+		__overlay__ {
+			status = "okay";
+		};
+	};
+
+	fragment@6 {
+		target = <&rkisp_mmu>;
+
+		__overlay__ {
+			status = "okay";
+		};
+	};
+
+	fragment@7 {
+		target = <&rkcif_mmu>;
+
+		__overlay__ {
+			status = "okay";
+		};
+	};
+
+	fragment@8 {
+		target = <&rkcif>;
+
+		__overlay__ {
+			status = "okay";
+		};
+	};
+};
