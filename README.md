@@ -85,6 +85,8 @@ from the board. Re-imaging the board makes a new keypair, so the ground station 
   `camera-lan-stream [HOST] [BITRATE]` sends 720p RTP to HOST:5600. HOST defaults to the address
   you're SSHed in from, so over `ssh -4` it streams back to your machine; over `.local` without
   `-4` that address is IPv6 link-local, which the player doesn't listen on, so give HOST instead.
+- **Encoder load:** `echo 1000 | sudo tee /proc/mpp_service/load_interval` once (sampling window
+  in ms), then `watch -n1 sudo cat /proc/mpp_service/load` shows each hardware block's utilization.
 - **Ground station:** the video arrives as RTP on UDP 5600, e.g.
   `gst-launch-1.0 udpsrc port=5600 caps='application/x-rtp,media=video,encoding-name=H264' ! rtph264depay ! avdec_h264 ! autovideosink sync=false`.
 
