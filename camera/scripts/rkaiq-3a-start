@@ -1,0 +1,11 @@
+#!/bin/sh
+# Managed by pyinfra (camera.py). Start rkaiq_3A_server with the IQ scene for the IMX708's mode:
+# hdr/day in its on-sensor HDR mode, otherwise the file's first scene (normal/day).
+for d in /sys/class/video4linux/v4l-subdev*; do
+    grep -qs imx708 "$d/name" && sd=/dev/${d##*/}
+done
+if [ -n "$sd" ] && v4l2-ctl -d "$sd" --get-ctrl wide_dynamic_range 2>/dev/null | grep -q ": 1$"; then
+    export RKAIQ_SCENE=hdr/day
+fi
+echo "rkaiq-3a-start: IQ scene ${RKAIQ_SCENE:-normal/day}"
+exec /usr/bin/rkaiq_3A_server "$@"

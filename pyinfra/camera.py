@@ -31,8 +31,9 @@ OVERLAY = "radxa-zero3-imx708"
 # Switch at runtime with camera-hdr (until the next boot).
 HDR = True
 # The wfb-camera service streams the camera into WFB-NG from boot. Recording as well takes about
-# 9 GB an hour (H.265 at 20 Mbit/s), the card has ~11 GB free, and nothing prunes old recordings
-# yet: a full card would stop the stream too. So it only streams unless this is set.
+# 9 GB an hour (H.265 at 20 Mbit/s) against ~11 GB free. A full card only stops the recording
+# (wfb-camera keeps 1 GB free), but nothing prunes old recordings yet, so recording at every boot
+# would soon leave no room. Off until recording is started on demand (see README TODO).
 RECORD_AT_BOOT = False
 
 apt.packages(
@@ -108,20 +109,7 @@ env = files.line(
 # binds, redo the D-PHY and ISP setup so they pick it up, then start the 3A server for it.
 rebind = files.put(
     name="Install camera-rebind",
-    src=StringIO("""#!/bin/sh
-# Managed by pyinfra (camera.py). Run by udev when imx708_boat binds to the sensor: rebind the
-# CSI D-PHY and ISP drivers so the ISP's media graph includes the late-loaded sensor.
-set -e
-for d in rkisp:rkisp-vir0 rockchip-csi2-dphy:csi2-dphy0; do
-    drv=/sys/bus/platform/drivers/${d%%:*} dev=${d#*:}
-    [ -e "$drv/$dev" ] && echo "$dev" > "$drv/unbind"
-done
-for d in rockchip-csi2-dphy:csi2-dphy0 rkisp:rkisp-vir0; do
-    echo "${d#*:}" > "/sys/bus/platform/drivers/${d%%:*}/bind"
-done
-logger -t camera-rebind "ISP rebound with the IMX708"
-systemctl --no-block restart rkaiq_3A.service
-"""),
+    src=str(REPO / "camera" / "scripts" / "camera-rebind"),
     dest="/usr/local/sbin/camera-rebind",
     mode="755",
 )
@@ -144,28 +132,7 @@ options imx708_boat wdr={int(HDR)}
 )
 files.put(
     name="Install camera-hdr",
-    src=StringIO("""#!/bin/sh
-# Managed by pyinfra (camera.py). Usage: camera-hdr on|off (as root). Stops the wfb-camera service
-# for the switch if it's running; other users of the camera must be stopped first.
-# Switch the IMX708 between its on-sensor HDR mode and the plain binned mode, both 2304x1296,
-# then restart rkaiq, which reads the mode's timing and picks its IQ scene only when it starts.
-# Lasts until reboot.
-set -e
-case $1 in on) v=1 ;; off) v=0 ;; *) echo "usage: camera-hdr on|off" >&2; exit 2 ;; esac
-for d in /sys/class/video4linux/v4l-subdev*; do
-    grep -q imx708 "$d/name" && sd=/dev/${d##*/}
-done
-[ -n "$sd" ] || { echo "camera-hdr: no IMX708 subdev" >&2; exit 1; }
-# v4l2-ctl exits non-zero on this kernel even when it worked (no VIDIOC_SUBDEV_S_CLIENT_CAP): check.
-running=$(systemctl is-active wfb-camera.service || true)
-[ "$running" = active ] && systemctl stop wfb-camera.service
-v4l2-ctl -d "$sd" --set-ctrl wide_dynamic_range=$v >/dev/null 2>&1 || true
-v4l2-ctl -d "$sd" --get-ctrl wide_dynamic_range 2>/dev/null | grep -q ": $v$" || {
-    echo "camera-hdr: couldn't switch (camera streaming?)" >&2; exit 1; }
-systemctl restart rkaiq_3A.service
-[ "$running" = active ] && systemctl start wfb-camera.service
-exit 0
-"""),
+    src=str(REPO / "camera" / "scripts" / "camera-hdr"),
     dest="/usr/local/sbin/camera-hdr",
     mode="755",
 )
@@ -192,18 +159,7 @@ for path in sorted((REPO / "camera" / "iq").glob("*.json")):
 # with it when the sensor is in that mode. RKAIQ_SCENE comes from rkaiq/patches.
 aiq_start = files.put(
     name="Install rkaiq-3a-start",
-    src=StringIO("""#!/bin/sh
-# Managed by pyinfra (camera.py). Start rkaiq_3A_server with the IQ scene for the IMX708's mode:
-# hdr/day in its on-sensor HDR mode, otherwise the file's first scene (normal/day).
-for d in /sys/class/video4linux/v4l-subdev*; do
-    grep -qs imx708 "$d/name" && sd=/dev/${d##*/}
-done
-if [ -n "$sd" ] && v4l2-ctl -d "$sd" --get-ctrl wide_dynamic_range 2>/dev/null | grep -q ": 1$"; then
-    export RKAIQ_SCENE=hdr/day
-fi
-echo "rkaiq-3a-start: IQ scene ${RKAIQ_SCENE:-normal/day}"
-exec /usr/bin/rkaiq_3A_server "$@"
-"""),
+    src=str(REPO / "camera" / "scripts" / "rkaiq-3a-start"),
     dest="/usr/local/sbin/rkaiq-3a-start",
     mode="755",
 )
@@ -251,32 +207,7 @@ server.shell(
 # into WFB-NG, each on the hardware encoder. MPEG-TS so a recording survives a power cut.
 camera_script = files.put(
     name="Install wfb-camera",
-    src=StringIO("""#!/bin/sh
-# Managed by pyinfra (camera.py). Camera into WFB-NG's drone video input, recording at once.
-# Usage: wfb-camera [RECORD_DIR] [STREAM_BITRATE] [RECORD_BITRATE]
-#        (defaults: ~/recordings 4000000 20000000; RECORD_DIR "none" streams only)
-dir=${1:-$HOME/recordings}
-stream_bps=${2:-4000000}
-record_bps=${3:-20000000}
-# Without this v4l2src picks NV12M and every frame is copied (see /usr/local/src/v4l2-contig.c).
-export LD_PRELOAD=/usr/local/lib/v4l2-contig.so
-main=$(media-ctl -d /dev/media0 -e rkisp_mainpath)
-self=$(media-ctl -d /dev/media0 -e rkisp_selfpath)
-# The ISP scales each output itself; the encoders take its DMA-BUFs as they are.
-stream="v4l2src device=$self io-mode=dmabuf ! video/x-raw,format=NV12,width=1280,height=720,framerate=30/1 \\
-    ! queue max-size-buffers=4 ! mpph264enc bps=$stream_bps rc-mode=cbr gop=30 \\
-    ! h264parse config-interval=-1 ! rtph264pay mtu=1400 pt=96 ! udpsink host=127.0.0.1 port=5602 sync=false"
-# rkaiq only runs 3A (exposure, white balance) while the main path streams: when not recording,
-# still run it, into fakesink.
-record="v4l2src device=$main io-mode=dmabuf ! video/x-raw,format=NV12,width=2304,height=1296 ! fakesink sync=false"
-if [ "$dir" != none ]; then
-    mkdir -p "$dir"
-    record="v4l2src device=$main io-mode=dmabuf ! video/x-raw,format=NV12,width=2304,height=1296,framerate=30/1 \\
-        ! queue max-size-buffers=4 ! mpph265enc bps=$record_bps rc-mode=vbr gop=60 \\
-        ! h265parse config-interval=-1 ! mpegtsmux ! filesink location=$dir/$(date +%Y%m%d-%H%M%S).ts"
-fi
-exec gst-launch-1.0 -e $stream $record
-"""),
+    src=str(REPO / "scripts" / "wfb-camera"),
     dest="/usr/local/bin/wfb-camera",
     mode="755",
 )

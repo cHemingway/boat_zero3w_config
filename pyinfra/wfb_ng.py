@@ -19,6 +19,8 @@ from pyinfra.operations import apt, files, server, systemd
 
 config.SUDO = True
 
+REPO = Path(__file__).resolve().parent.parent
+
 # Radio settings, shared with the ground station: both ends need the same values.
 WIFI_CHANNEL = 165  # 5825 MHz, 20 MHz wide
 WIFI_REGION = "GB"
@@ -227,20 +229,7 @@ for package in ["librockchip-mpp1", "librga2", "gstreamer1.0-rockchip1"]:  # dep
 
 files.put(
     name="Install wfb-test-video",
-    src=StringIO("""#!/bin/sh
-# Managed by pyinfra (wfb_ng.py). H.264 test pattern into WFB-NG's drone video input,
-# encoded on the hardware encoder.
-# Usage: wfb-test-video [WIDTHxHEIGHT] [FPS] [BITRATE]   (defaults: 1280x720 30 4M)
-size=${1:-1280x720}
-fps=${2:-30}
-bitrate=${3:-4M}
-# pkt_size matches WFB-NG's RTP_MTU: each RTP packet has to fit one radio packet.
-exec /usr/lib/jellyfin-ffmpeg/ffmpeg -hide_banner -loglevel warning -stats -re \\
-    -f lavfi -i "testsrc2=size=$size:rate=$fps" \\
-    -vf "drawtext=text='%{localtime\\\\:%T}':fontsize=48:fontcolor=white:box=1:boxcolor=black@0.6:x=20:y=20,format=nv12" \\
-    -c:v h264_rkmpp -profile:v main -rc_mode CBR -b:v "$bitrate" -g "$fps" \\
-    -an -f rtp -payload_type 96 "rtp://127.0.0.1:5602?pkt_size=1400"
-"""),
+    src=str(REPO / "scripts" / "wfb-test-video"),
     dest="/usr/local/bin/wfb-test-video",
     mode="755",
 )

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Managed by pyinfra (camera.py). Run by udev when imx708_boat binds to the sensor: rebind the
+# CSI D-PHY and ISP drivers so the ISP's media graph includes the late-loaded sensor.
+set -e
+for d in rkisp:rkisp-vir0 rockchip-csi2-dphy:csi2-dphy0; do
+    drv=/sys/bus/platform/drivers/${d%%:*} dev=${d#*:}
+    [ -e "$drv/$dev" ] && echo "$dev" > "$drv/unbind"
+done
+for d in rockchip-csi2-dphy:csi2-dphy0 rkisp:rkisp-vir0; do
+    echo "${d#*:}" > "/sys/bus/platform/drivers/${d%%:*}/bind"
+done
+logger -t camera-rebind "ISP rebound with the IMX708"
+systemctl --no-block restart rkaiq_3A.service

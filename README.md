@@ -63,6 +63,10 @@ rockchip-gst/build.sh
 cd pyinfra && pyinfra inventory.py wfb_ng.py   # --use-sudo-password if sudo needs one
 ```
 
+[scripts/](scripts/) holds the board's top-level video sources for WFB-NG: `wfb-test-video`
+(an H.264 test pattern, installed by `wfb_ng.py`) and `wfb-camera` (the camera, installed by
+`camera.py`).
+
 The first run leaves the ground-station key in `~/gs.key` on the board; install it on the
 ground station as `/etc/gs.key` (mode 600) and delete it from the board.
 
@@ -127,6 +131,9 @@ the Raspberry Pi driver, 2 lanes only). What's needed on top:
 - [pyinfra/camera.py](pyinfra/camera.py): installs the DKMS driver, the overlay (reboots once), rkaiq,
   the IQ files, the `rkaiq_3A` service, the rebind rule below, the shim, and `wfb-camera` with its
   boot-time service.
+- [camera/scripts/](camera/scripts/): the camera-specific scripts it installs: `camera-hdr`,
+  `camera-rebind` and `rkaiq-3a-start`. `wfb-camera` lives in [scripts/](scripts/), with the other
+  WFB-NG video sources.
 
 ```bash
 rkaiq/build.sh
@@ -150,10 +157,16 @@ CPU work. `wfb-camera [RECORD_DIR|none] [STREAM_BPS] [RECORD_BPS]` runs both: 72
 (default 4 Mbit/s) into WFB-NG, and 2304x1296p30 H.265 (default 20 Mbit/s) into a timestamped
 MPEG-TS file under `~/recordings`. MPEG-TS is used so a recording survives a power cut.
 
-The `wfb-camera` service runs it from boot, after WFB-NG and `rkaiq_3A`, restarting it if it
-fails. By default it only streams (`wfb-camera none`): recording takes about 9 GB an hour, the
-card has about 11 GB free, and nothing prunes old recordings yet, so a full card would stop the
-stream too. `RECORD_AT_BOOT = True` in [pyinfra/camera.py](pyinfra/camera.py) records as well. Stop
+The stream and the recording are separate pipelines, so a recording failure never interrupts the
+stream. Recording stops, and stays stopped until the next start, if writing fails or free space
+drops below 1 GB (`WFB_CAMERA_MIN_FREE_MB`); the file is closed cleanly. The main path then runs
+into `fakesink`, to keep 3A going. Tested on small tmpfs mounts: both the free-space cutoff and a
+completely full disk stopped only the recording, with WFB-NG's packet rate unchanged.
+
+The `wfb-camera` service runs it from boot, after WFB-NG and `rkaiq_3A`, restarting it if the
+stream fails. By default it only streams (`wfb-camera none`): recording takes about 9 GB an hour
+against about 11 GB free, and nothing prunes old recordings yet. `RECORD_AT_BOOT = True` in
+[pyinfra/camera.py](pyinfra/camera.py) records as well. Stop
 the service (`sudo systemctl stop wfb-camera`) before using the camera for anything else, such as
 a LAN stream or the `bench/` scripts.
 
@@ -234,11 +247,10 @@ send stages were the same.
     MAVLink link can share the port). It handles `MAV_CMD_VIDEO_START_CAPTURE` /
     `MAV_CMD_VIDEO_STOP_CAPTURE` (or ArduPilot's `MAV_CMD_DO_DIGICAM_CONTROL` / a mapped RC switch),
     and acks them.
-  - Recording toggled without restarting the stream. Today `wfb-camera` builds one pipeline for
-    both; the recording branch needs to start and stop on its own (for example a `valve` or a
-    separate pipeline on the main path, keeping the main path's `fakesink` for 3A while not
-    recording), with a new file per start.
-  - Pruning old recordings, or refusing to start, when the card runs low (see `RECORD_AT_BOOT`).
+  - Recording toggled without restarting the stream. `wfb-camera` already runs the recording as its
+    own pipeline on the main path, falling back to `fakesink` (for 3A) when it stops; it needs a
+    way to start and stop it on request, with a new file per start.
+  - Pruning old recordings. Today a full card (under 1 GB free) only stops recording.
 
 - **Calibrate white balance.** The AWB light-source detection regions in the IQ file come from the
   template sensor (OV13850), which took cloudy daylight for 4000 K fluorescent. For now AWB only

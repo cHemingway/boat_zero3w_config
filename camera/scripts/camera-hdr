@@ -1,0 +1,21 @@
+#!/bin/sh
+# Managed by pyinfra (camera.py). Usage: camera-hdr on|off (as root). Stops the wfb-camera service
+# for the switch if it's running; other users of the camera must be stopped first.
+# Switch the IMX708 between its on-sensor HDR mode and the plain binned mode, both 2304x1296,
+# then restart rkaiq, which reads the mode's timing and picks its IQ scene only when it starts.
+# Lasts until reboot.
+set -e
+case $1 in on) v=1 ;; off) v=0 ;; *) echo "usage: camera-hdr on|off" >&2; exit 2 ;; esac
+for d in /sys/class/video4linux/v4l-subdev*; do
+    grep -q imx708 "$d/name" && sd=/dev/${d##*/}
+done
+[ -n "$sd" ] || { echo "camera-hdr: no IMX708 subdev" >&2; exit 1; }
+# v4l2-ctl exits non-zero on this kernel even when it worked (no VIDIOC_SUBDEV_S_CLIENT_CAP): check.
+running=$(systemctl is-active wfb-camera.service || true)
+[ "$running" = active ] && systemctl stop wfb-camera.service
+v4l2-ctl -d "$sd" --set-ctrl wide_dynamic_range=$v >/dev/null 2>&1 || true
+v4l2-ctl -d "$sd" --get-ctrl wide_dynamic_range 2>/dev/null | grep -q ": $v$" || {
+    echo "camera-hdr: couldn't switch (camera streaming?)" >&2; exit 1; }
+systemctl restart rkaiq_3A.service
+[ "$running" = active ] && systemctl start wfb-camera.service
+exit 0

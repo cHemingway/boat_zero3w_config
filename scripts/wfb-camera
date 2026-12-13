@@ -1,0 +1,69 @@
+#!/bin/bash
+# Managed by pyinfra (camera.py). Camera into WFB-NG's drone video input, recording at once.
+# Usage: wfb-camera [RECORD_DIR] [STREAM_BITRATE] [RECORD_BITRATE]
+#        (defaults: ~/recordings 4000000 20000000; RECORD_DIR "none" streams only)
+# The stream and the recording are separate pipelines, so a recording failure (a full card, say)
+# never touches the stream. Recording stops for good, until the next start, when it fails or free
+# space drops below WFB_CAMERA_MIN_FREE_MB (default 1024); the main path then runs into fakesink,
+# because rkaiq only runs 3A (exposure, white balance) while the main path streams.
+dir=${1:-$HOME/recordings}
+stream_bps=${2:-4000000}
+record_bps=${3:-20000000}
+min_free_mb=${WFB_CAMERA_MIN_FREE_MB:-1024}
+# Without this v4l2src picks NV12M and every frame is copied (see /usr/local/src/v4l2-contig.c).
+export LD_PRELOAD=/usr/local/lib/v4l2-contig.so
+main=$(media-ctl -d /dev/media0 -e rkisp_mainpath) || exit 1
+self=$(media-ctl -d /dev/media0 -e rkisp_selfpath) || exit 1
+log() { echo "wfb-camera: $*"; }
+free_mb() { df -Pm "$dir" | awk 'NR == 2 { print $4 }'; }
+
+# The ISP scales each output itself; the encoders take its DMA-BUFs as they are.
+gst-launch-1.0 -e v4l2src device=$self io-mode=dmabuf \
+    ! video/x-raw,format=NV12,width=1280,height=720,framerate=30/1 \
+    ! queue max-size-buffers=4 ! mpph264enc bps=$stream_bps rc-mode=cbr gop=30 \
+    ! h264parse config-interval=-1 ! rtph264pay mtu=1400 pt=96 \
+    ! udpsink host=127.0.0.1 port=5602 sync=false &
+stream=$!
+
+record_side() {
+    local rec stopping=
+    trap 'stopping=1; [ -n "$rec" ] && kill -INT $rec' TERM
+    if [ "$dir" != none ] && mkdir -p "$dir" && [ "$(free_mb)" -ge "$min_free_mb" ]; then
+        file=$dir/$(date +%Y%m%d-%H%M%S).ts
+        log "recording to $file"
+        gst-launch-1.0 -e v4l2src device=$main io-mode=dmabuf \
+            ! video/x-raw,format=NV12,width=2304,height=1296,framerate=30/1 \
+            ! queue max-size-buffers=4 ! mpph265enc bps=$record_bps rc-mode=vbr gop=60 \
+            ! h265parse config-interval=-1 ! mpegtsmux ! filesink location="$file" &
+        rec=$!
+        # Stop cleanly (EOS, so the file ends properly) before the card fills.
+        while kill -0 $rec 2>/dev/null; do
+            if [ "$(free_mb)" -lt "$min_free_mb" ]; then
+                log "under ${min_free_mb} MB free: stopping the recording"
+                kill -INT $rec
+                break
+            fi
+            sleep 5 & wait $!
+        done
+        wait $rec
+        [ -n "$stopping" ] && return
+        log "recording stopped; streaming carries on"
+    elif [ "$dir" != none ]; then
+        log "not recording: under ${min_free_mb} MB free in $dir"
+    fi
+    gst-launch-1.0 v4l2src device=$main io-mode=dmabuf \
+        ! video/x-raw,format=NV12,width=2304,height=1296 ! fakesink sync=false &
+    rec=$!
+    wait $rec
+    [ -n "$stopping" ] || { log "main path stopped"; return 1; }
+}
+record_side &
+side=$!
+
+trap 'kill -INT $stream; kill -TERM $side; wait; exit 0' INT TERM
+# The stream is what matters: if it stops, stop everything and let systemd start again. If the
+# main path stops (other than for a full card), 3A stops with it: start again then too.
+wait -n $stream $side
+log "a pipeline stopped: exiting"
+kill -INT $stream 2>/dev/null; kill -TERM $side 2>/dev/null; wait
+exit 1
