@@ -173,6 +173,10 @@ the HDR output follows the long exposure almost linearly up to where the linear 
 squeezes the extra highlight range into the top codes. Metering that, AE settled on 1.5x the
 exposure and brighter mid-tones, which looked flat. The HDR scene scales the AE setpoints by 0.75
 and raises saturation (`cproc` 128 → 140). Raising contrast as well re-clipped the highlights.
+Lens shading's corner gain (up to 3.6×) also pushed the sensor's packed highlights past full scale,
+blowing out a window near a corner. So the scene halves its lens shading tables and puts the gain
+back in its gamma curve, with a soft shoulder instead of a clip.
+[docs/hdr_tuning.md](docs/hdr_tuning.md) has the measurements and what else was tried.
 `rkaiq_3A_server` always loads a file's first scene, so a patch
 ([rkaiq/patches](rkaiq/patches/)) adds `RKAIQ_SCENE=main/sub`. The service starts through
 `/usr/local/sbin/rkaiq-3a-start`, which sets it to `hdr/day` when the sensor is in HDR.
@@ -214,7 +218,8 @@ end-to-end runs also had exposure stuck at 30 ms (the self-path-only 3A problem 
   (`rpi_to_rkaiq.py --tuning ...`), then check a flat white target (corner vs centre brightness and
   tint).
 - **Tune HDR outdoors.** The `hdr/day` scene was tuned on one indoor scene. Check it in daylight
-  over water, and whether the 0.9 ms shortest exposure is too long in bright sun. The Pi meters HDR
+  over water, and whether the 0.9 ms shortest exposure is too long in bright sun. HDR frames are
+  also greener than linear ones (see [docs/hdr_tuning.md](docs/hdr_tuning.md)). The Pi meters HDR
   exposure from the sensor's own linear histogram, sent in the CSI embedded data; capturing that
   needs the sensor's metadata stream routed through the D-PHY (the Rockchip driver doesn't expose
   it).

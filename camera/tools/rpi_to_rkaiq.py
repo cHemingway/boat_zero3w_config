@@ -19,7 +19,9 @@ Then adds a second scene, hdr/day, for the sensor's own HDR mode (rkaiq_3A_serve
 RKAIQ_SCENE=hdr/day; see ../../rkaiq/patches). That mode outputs the long exposure's response
 almost linearly up to where the linear mode clips, then compresses the extra highlight range into
 the top codes. So AE, metering the compressed image, settles on brighter mid-tones and the image
-looks flat: the HDR scene lowers the AE setpoints and adds some saturation.
+looks flat: the HDR scene lowers the AE setpoints and adds some saturation. It also halves the
+lens shading tables and puts the gain back in gamma with a soft shoulder, so the corner correction
+doesn't clip those packed highlights (../../docs/hdr_tuning.md).
 
 AWB's illuminant detection regions (uv/xy) stay as in the template: they are sensor-specific and
 need Rockchip's tuning tool with raw captures to calibrate properly.
@@ -66,6 +68,18 @@ FPS = 30
 # it clipped the highlights HDR had kept.
 HDR_SETPOINT_SCALE = 0.75
 HDR_SATURATION = 140
+# Highlight headroom in HDR. The sensor packs its extra highlight range into the top codes, and
+# lens shading's corner gain (up to ~3x) pushed those past the ISP's full scale, where nothing
+# later can recover them (a window near a corner clipped; DRC sits before LSC and didn't help).
+# So the HDR scene's LSC tables are scaled down by HDR_LSC_SCALE (AE meters before LSC, so it
+# doesn't compensate), and its gamma curve puts the gain back: x / HDR_LSC_SCALE up to
+# HDR_KNEE of full scale, then a smooth shoulder that fits what used to clip under the top.
+HDR_LSC_SCALE = 0.5
+HDR_KNEE = 0.5
+# ISP21 gamma x positions (GAMMATYPE_LOG, 45 points over 12 bits).
+GAMMA_X = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 112,
+           128, 160, 192, 224, 256, 320, 384, 448, 512, 640, 768, 896, 1024, 1280, 1536, 1792,
+           2048, 2560, 3072, 3584, 4095]
 
 
 def fetch(path_or_url, cache_name):
@@ -169,6 +183,21 @@ def desaturate(m, sat):
     return [round(m[i] * sat + y[i % 3] * (1 - sat), 4) for i in range(9)]
 
 
+def headroom_gamma(curve, scale, knee):
+    """The gamma curve applied to x / scale, with a shoulder from knee (of full scale) instead of a clip."""
+    top = 4095
+    x0 = knee * top * scale  # input where x / scale reaches the knee
+    room = top - x0 / scale
+    out = []
+    for x in GAMMA_X:
+        if x <= x0:
+            y = x / scale
+        else:  # slope 1/scale at x0, approaching full scale
+            y = x0 / scale + room * (1 - math.exp(-(x - x0) / scale / room))
+        out.append(round(interp(min(y, top), GAMMA_X, curve)))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--tuning", default=TUNING_URL, help="libcamera tuning JSON (path or URL)")
@@ -269,6 +298,12 @@ def main():
     dy = h["ae_calib"]["LinearAeCtrl"]["DySetpoint"]
     dy["DySetpoint"] = [round(v * HDR_SETPOINT_SCALE, 1) for v in dy["DySetpoint"]]
     h["cproc"]["param"]["saturation"] = HDR_SATURATION
+    for t in h["lsc_v2"]["tbl"]["tableAll"]:
+        for ch in ("lsc_samples_red", "lsc_samples_greenR", "lsc_samples_greenB", "lsc_samples_blue"):
+            t[ch]["uCoeff"] = [round(v * HDR_LSC_SCALE) for v in t[ch]["uCoeff"]]
+    gp = h["agamma_calib_v10"]["GammaTuningPara"]
+    assert gp["Gamma_out_segnum"] == "GAMMATYPE_LOG" and len(gp["Gamma_curve"]) == len(GAMMA_X)
+    gp["Gamma_curve"] = headroom_gamma(gp["Gamma_curve"], HDR_LSC_SCALE, HDR_KNEE)
     iq["main_scene"] = [iq["main_scene"][0],
                         {"name": "hdr", "sub_scene": [{"name": "day", "scene_isp21": h}], "sub_scene_len": 1}]
     iq["main_scene_len"] = len(iq["main_scene"])
