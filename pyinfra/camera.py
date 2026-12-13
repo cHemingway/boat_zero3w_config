@@ -30,6 +30,10 @@ OVERLAY = "radxa-zero3-imx708"
 # The IMX708's on-sensor HDR: three exposures merged into one tone-mapped frame, up to 30 fps.
 # Switch at runtime with camera-hdr (until the next boot).
 HDR = True
+# The wfb-camera service streams the camera into WFB-NG from boot. Recording as well takes about
+# 9 GB an hour (H.265 at 20 Mbit/s), the card has ~11 GB free, and nothing prunes old recordings
+# yet: a full card would stop the stream too. So it only streams unless this is set.
+RECORD_AT_BOOT = False
 
 apt.packages(
     name="Install overlay and V4L2 tools",
@@ -141,7 +145,8 @@ options imx708_boat wdr={int(HDR)}
 files.put(
     name="Install camera-hdr",
     src=StringIO("""#!/bin/sh
-# Managed by pyinfra (camera.py). Usage: camera-hdr on|off (as root, with the camera stopped).
+# Managed by pyinfra (camera.py). Usage: camera-hdr on|off (as root). Stops the wfb-camera service
+# for the switch if it's running; other users of the camera must be stopped first.
 # Switch the IMX708 between its on-sensor HDR mode and the plain binned mode, both 2304x1296,
 # then restart rkaiq, which reads the mode's timing and picks its IQ scene only when it starts.
 # Lasts until reboot.
@@ -152,10 +157,14 @@ for d in /sys/class/video4linux/v4l-subdev*; do
 done
 [ -n "$sd" ] || { echo "camera-hdr: no IMX708 subdev" >&2; exit 1; }
 # v4l2-ctl exits non-zero on this kernel even when it worked (no VIDIOC_SUBDEV_S_CLIENT_CAP): check.
+running=$(systemctl is-active wfb-camera.service || true)
+[ "$running" = active ] && systemctl stop wfb-camera.service
 v4l2-ctl -d "$sd" --set-ctrl wide_dynamic_range=$v >/dev/null 2>&1 || true
 v4l2-ctl -d "$sd" --get-ctrl wide_dynamic_range 2>/dev/null | grep -q ": $v$" || {
     echo "camera-hdr: couldn't switch (camera streaming?)" >&2; exit 1; }
 systemctl restart rkaiq_3A.service
+[ "$running" = active ] && systemctl start wfb-camera.service
+exit 0
 """),
     dest="/usr/local/sbin/camera-hdr",
     mode="755",
@@ -240,7 +249,7 @@ server.shell(
 
 # Record the ISP main path (full 2304x1296) and stream its self path (scaled to 720p by the ISP)
 # into WFB-NG, each on the hardware encoder. MPEG-TS so a recording survives a power cut.
-files.put(
+camera_script = files.put(
     name="Install wfb-camera",
     src=StringIO("""#!/bin/sh
 # Managed by pyinfra (camera.py). Camera into WFB-NG's drone video input, recording at once.
@@ -272,3 +281,31 @@ exec gst-launch-1.0 -e $stream $record
     mode="755",
 )
 
+# Stream (and optionally record) from boot. Ordered after WFB-NG and rkaiq; until the sensor has
+# bound and the ISP been rebound (camera-rebind) the pipeline fails, and systemd retries it.
+# SIGINT lets gst-launch -e finish the recording cleanly.
+camera_unit = files.put(
+    name="Install the wfb-camera service",
+    src=StringIO(f"""# Managed by pyinfra (camera.py)
+[Unit]
+Description=Camera into WFB-NG (wfb-camera)
+After=wifibroadcast.service rkaiq_3A.service
+Wants=rkaiq_3A.service
+
+[Service]
+User={host.data.get("ssh_user")}
+ExecStart=/usr/local/bin/wfb-camera {"" if RECORD_AT_BOOT else "none"}
+KillSignal=SIGINT
+TimeoutStopSec=10
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+"""),
+    dest="/etc/systemd/system/wfb-camera.service",
+)
+systemd.daemon_reload(name="Reload systemd for the wfb-camera unit", _if=camera_unit.did_change)
+systemd.service(name="Enable and start wfb-camera", service="wfb-camera", running=True, enabled=True)
+systemd.service(name="Restart wfb-camera for its new unit or script", service="wfb-camera",
+                restarted=True, _if=any_changed(camera_unit, camera_script))

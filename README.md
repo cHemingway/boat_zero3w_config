@@ -125,7 +125,8 @@ the Raspberry Pi driver, 2 lanes only). What's needed on top:
   NV12M. Y and UV then land in separate buffers, so the MPP encoder copied every frame on the CPU
   (and dropped frames). With the shim the encoders take the ISP's buffers directly.
 - [pyinfra/camera.py](pyinfra/camera.py): installs the DKMS driver, the overlay (reboots once), rkaiq,
-  the IQ files, the `rkaiq_3A` service, the rebind rule below, the shim and `wfb-camera`.
+  the IQ files, the `rkaiq_3A` service, the rebind rule below, the shim, and `wfb-camera` with its
+  boot-time service.
 
 ```bash
 rkaiq/build.sh
@@ -149,6 +150,13 @@ CPU work. `wfb-camera [RECORD_DIR|none] [STREAM_BPS] [RECORD_BPS]` runs both: 72
 (default 4 Mbit/s) into WFB-NG, and 2304x1296p30 H.265 (default 20 Mbit/s) into a timestamped
 MPEG-TS file under `~/recordings`. MPEG-TS is used so a recording survives a power cut.
 
+The `wfb-camera` service runs it from boot, after WFB-NG and `rkaiq_3A`, restarting it if it
+fails. By default it only streams (`wfb-camera none`): recording takes about 9 GB an hour, the
+card has about 11 GB free, and nothing prunes old recordings yet, so a full card would stop the
+stream too. `RECORD_AT_BOOT = True` in [pyinfra/camera.py](pyinfra/camera.py) records as well. Stop
+the service (`sudo systemctl stop wfb-camera`) before using the camera for anything else, such as
+a LAN stream or the `bench/` scripts.
+
 Live camera, 30 s run: 912 frames recorded (30.0 fps), RKVENC 61% average (66% peak), CPU 16%,
 55 °C peak, 0 WFB packets dropped.
 
@@ -165,8 +173,9 @@ same wrong 1920x1080 size, and claimed three-frame HDR (`HDR_X3`) to the ISP.
 
 `HDR = True` in [pyinfra/camera.py](pyinfra/camera.py) sets the module's `wdr` parameter, so the
 camera starts in HDR at boot. rkaiq reads the mode's timing (pixel rate, line length) only when it
-starts, so the mode has to be right before `rkaiq_3A` starts. `sudo camera-hdr on|off`, with the
-camera stopped, switches until the next reboot and restarts `rkaiq_3A`.
+starts, so the mode has to be right before `rkaiq_3A` starts. `sudo camera-hdr on|off` switches until
+the next reboot and restarts `rkaiq_3A`. It pauses the `wfb-camera` service for the switch; stop
+anything else using the camera first.
 
 The IQ file has a second scene, `hdr/day`, for this mode. Comparing the same frame in both modes,
 the HDR output follows the long exposure almost linearly up to where the linear mode clips, then
@@ -214,6 +223,22 @@ HDR 27.2 ms (35.9), linear 26.8 ms (35.7). ISP to app was 18.4 ms against 18.3 m
 send stages were the same.
 
 ## TODO
+
+- **Start and stop recording from ArduPilot over MAVLink.** The plan: the ZERO 3W connects to the
+  ArduPilot board over serial, and recording is switched with a MAVLink command, while the WFB-NG
+  stream keeps running. Pieces:
+  - A UART for the flight controller. Header pins 8/10 are the debug console (`ttyFIQ0`, above),
+    so enable another UART with an overlay, and a matching `SERIALn_PROTOCOL = 2` (MAVLink 2) port
+    on ArduPilot.
+  - A small MAVLink camera component on the board (pymavlink, or behind mavlink-router so WFB-NG's
+    MAVLink link can share the port). It handles `MAV_CMD_VIDEO_START_CAPTURE` /
+    `MAV_CMD_VIDEO_STOP_CAPTURE` (or ArduPilot's `MAV_CMD_DO_DIGICAM_CONTROL` / a mapped RC switch),
+    and acks them.
+  - Recording toggled without restarting the stream. Today `wfb-camera` builds one pipeline for
+    both; the recording branch needs to start and stop on its own (for example a `valve` or a
+    separate pipeline on the main path, keeping the main path's `fakesink` for 3A while not
+    recording), with a new file per start.
+  - Pruning old recordings, or refusing to start, when the card runs low (see `RECORD_AT_BOOT`).
 
 - **Calibrate white balance.** The AWB light-source detection regions in the IQ file come from the
   template sensor (OV13850), which took cloudy daylight for 4000 K fluorescent. For now AWB only
