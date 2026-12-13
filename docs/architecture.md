@@ -161,8 +161,11 @@ path alone leaves the sensor at whatever exposure it last had, so when not recor
 still runs the main path, into `fakesink`.
 
 `wfb-camera.service` runs it from boot, after WFB-NG and `rkaiq_3A`, restarting it if the stream
-fails. By default it only streams: recording takes about 9 GB an hour against about 11 GB free, and
-nothing prunes old recordings yet.
+fails. `rkaiq_3A_server` only starts 3A when it sees a stream start, so a stream that starts before
+it listens gets no exposure or white balance at all. So `rkaiq_3A.service` only counts as started
+once rkaiq logs that it's waiting for one, and restarting it restarts `wfb-camera` too (`PartOf=`).
+By default it only streams: recording takes about 9 GB an hour, and nothing prunes old recordings
+yet.
 
 ### HDR
 

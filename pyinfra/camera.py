@@ -31,9 +31,9 @@ OVERLAY = "radxa-zero3-imx708"
 # Switch at runtime with camera-hdr (until the next boot).
 HDR = True
 # The wfb-camera service streams the camera into WFB-NG from boot. Recording as well takes about
-# 9 GB an hour (H.265 at 20 Mbit/s) against ~11 GB free. A full card only stops the recording
-# (wfb-camera keeps 1 GB free), but nothing prunes old recordings yet, so recording at every boot
-# would soon leave no room. Off until recording is started on demand (see README TODO).
+# 9 GB an hour (H.265 at 20 Mbit/s). A full card only stops the recording (wfb-camera keeps 1 GB
+# free), but nothing prunes old recordings yet, so recording at every boot would soon leave no
+# room. Off until recording is started on demand (see README TODO).
 RECORD_AT_BOOT = False
 
 apt.packages(
@@ -175,6 +175,10 @@ After=systemd-udev-settle.service
 
 [Service]
 ExecStart=/usr/local/sbin/rkaiq-3a-start
+# Only count as started once rkaiq listens for the ISP's stream-start event: a stream started
+# before that is missed, and 3A never runs. wfb-camera is ordered after this, and camera-hdr's
+# restart waits for it. Gives up after 15 s rather than hold up the stream.
+ExecStartPost=/bin/sh -c 'for i in $$(seq 150); do journalctl -q -o cat _SYSTEMD_INVOCATION_ID=$$INVOCATION_ID | grep -q "wait stream start event" && exit 0; sleep 0.1; done; echo "rkaiq not listening after 15 s" >&2'
 Restart=on-failure
 RestartSec=2
 
@@ -230,6 +234,8 @@ camera_unit = files.put(
 Description=Camera into WFB-NG (wfb-camera)
 After=wifibroadcast.service rkaiq_3A.service
 Wants=rkaiq_3A.service
+# rkaiq only starts 3A on a stream start, so restarting it restarts the stream too.
+PartOf=rkaiq_3A.service
 
 [Service]
 User={host.data.get("ssh_user")}
