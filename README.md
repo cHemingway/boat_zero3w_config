@@ -82,7 +82,9 @@ from the board. Re-imaging the board makes a new keypair, so the ground station 
 - **Live stream over WiFi** (for testing, without WFB-NG): `tools/view-lan-stream` on the laptop
   (needs `ffplay`, from `brew install ffmpeg`). It runs `camera-lan-stream` on the board, aimed back at
   the laptop, pauses `wfb-camera` and restarts it when the player closes. On the board by hand:
-  `camera-lan-stream [HOST] [BITRATE]` sends 720p RTP to HOST:5600.
+  `camera-lan-stream [HOST] [BITRATE]` sends 720p RTP to HOST:5600. HOST defaults to the address
+  you're SSHed in from, so over `ssh -4` it streams back to your machine; over `.local` without
+  `-4` that address is IPv6 link-local, which the player doesn't listen on, so give HOST instead.
 - **Ground station:** the video arrives as RTP on UDP 5600, e.g.
   `gst-launch-1.0 udpsrc port=5600 caps='application/x-rtp,media=video,encoding-name=H264' ! rtph264depay ! avdec_h264 ! autovideosink sync=false`.
 
