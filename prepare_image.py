@@ -7,6 +7,7 @@ With no argument it uses the Armbian*.img next to this script, downloading and v
 pinned build below if there isn't one (the SD fixup is specific to this build's device tree).
 Env overrides: DEVICE_HOSTNAME WIFI_SSID WIFI_COUNTRY USER_NAME REAL_NAME SSH_PUBKEY TIMEZONE LOCALE
                ROOT_PASSWORD USER_PASSWORD (else kept from the image's existing preset, else random)
+               SD_SAFE_MODE=1 limits the SD slot to 50 MHz, for cards that hang the kernel
 """
 import glob, hashlib, json, lzma, os, re, secrets, shutil, string, struct, subprocess, sys, tempfile, time, urllib.request, zlib
 
@@ -160,9 +161,9 @@ network:
 """
 
 
-# The vendor kernel brings the SD card up in UHS-I SDR104 (150 MHz), then times out
-# turning on the card's SD 6.0 write cache ("error -110 writing Cache Enable bit"),
-# never finds the rootfs and hangs in rootwait. U-Boot is fine. Armbian's boot.scr
+# Opt-in (SD_SAFE_MODE=1). With one card, the vendor kernel brought it up in UHS-I SDR104
+# (150 MHz), then timed out turning on its write cache ("error -110 writing Cache Enable
+# bit"), never found the rootfs and hung in rootwait. U-Boot was fine. Armbian's boot.scr
 # sources /boot/fixup.scr after loading the DT, so drop SDR104 and cap the slot at
 # 50 MHz (3.3 V high-speed) there.
 SD_FIXUP = """# Written by prepare_image.py: keep the SD slot out of UHS-I SDR104
@@ -265,16 +266,18 @@ def main():
                                  (envf, env, 0o644), (mdns, MDNS_DROPIN, 0o644)):
             with open(os.open(path, os.O_WRONLY | os.O_CREAT, mode), "w") as f:
                 f.write(text)
-        with open(fixup, "wb") as f:
-            f.write(uboot_script(SD_FIXUP))
+        sd_safe = ENV("SD_SAFE_MODE") == "1"
+        if sd_safe:
+            with open(fixup, "wb") as f:
+                f.write(uboot_script(SD_FIXUP))
         np = "/etc/netplan/30-wifis-dhcp.yaml"
         mdns_dir = "/etc/systemd/network/10-netplan-wlan0.network.d"
-        # the rm lines for netdiag clear the debug service an earlier version installed
+        # the netdiag rm lines clear the debug service an earlier version installed
         cmds = (f"rm /root/.not_logged_in_yet\nrm /root/user_key.pub\nrm /root/provisioning.sh\nrm {np}\n"
                 "rm /usr/local/sbin/netdiag.sh\nrm /etc/systemd/system/netdiag.service\n"
                 "rm /etc/systemd/system/multi-user.target.wants/netdiag.service\n"
                 "rm /root/netdiag.txt\nrm /root/dmesg.txt\n"
-                f"rm /boot/fixup.scr\nwrite {fixup} /boot/fixup.scr\n"
+                "rm /boot/fixup.scr\n" + (f"write {fixup} /boot/fixup.scr\n" if sd_safe else "") +
                 f"rm /boot/armbianEnv.txt\nwrite {envf} /boot/armbianEnv.txt\n"
                 f"write {cfg} /root/.not_logged_in_yet\nwrite {keyf} /root/user_key.pub\n"
                 f"write {prov} /root/provisioning.sh\nwrite {wifi} {np}\n"
@@ -283,9 +286,9 @@ def main():
         ls = lambda d: run(debugfs, "-R", f"ls -l {d}", fs).stdout.splitlines()
         found = [l for l in ls("/root") if re.search(r"not_logged_in_yet|user_key\.pub|provisioning\.sh", l)]
         found += [l for l in ls("/etc/netplan") if "30-wifis-dhcp.yaml" in l]
-        found += [l for l in ls("/boot") if "fixup.scr" in l]
         found += [l for l in ls(mdns_dir) if "mdns.conf" in l]
-        if len(found) != 6 or "serialcon=ttyFIQ0" not in run(debugfs, "-R", "cat /boot/armbianEnv.txt", fs).stdout:
+        found += [l for l in ls("/boot") if "fixup.scr" in l]
+        if len(found) != 5 + sd_safe or "serialcon=ttyFIQ0" not in run(debugfs, "-R", "cat /boot/armbianEnv.txt", fs).stdout:
             sys.exit(f"write failed:\n{r.stdout}{r.stderr}")
         if any("netdiag" in l for d in ("/usr/local/sbin", "/etc/systemd/system") for l in ls(d)):
             sys.exit("old netdiag service still present in image")
@@ -295,6 +298,7 @@ def main():
 Done: {img}
   WiFi:  {ssid} ({vals['WIFI_COUNTRY']})
   Host:  {hostname}
+  SD:    {"limited to 50 MHz (SD_SAFE_MODE)" if sd_safe else "full speed"}
   User:  {vals['USER_NAME']}  (SSH key only; console/sudo password: {user_pw}, {user_src})
   Root:  {root_pw}  ({root_src}; SSH password login disabled)
 Flash with e.g.: diskutil unmountDisk /dev/diskN && pv "{img}" | sudo dd of=/dev/rdiskN bs=4m""")
