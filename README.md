@@ -28,7 +28,7 @@ from the image if it was prepared before, otherwise generated; the script prints
 | `/root/user_key.pub` | SSH public key for the user |
 | `/root/provisioning.sh` | Sets the hostname (default `boat-zero3w`) after first login |
 | `/etc/netplan/30-wifis-dhcp.yaml` | WiFi on `wlan0`, up from the first boot |
-| `/etc/systemd/network/10-netplan-wlan0.network.d/mdns.conf` | mDNS on `wlan0`, so `<hostname>.local` resolves (systemd-resolved, no avahi) |
+| `/etc/systemd/network/10-netplan-wlan0.network.d/mdns.conf` | mDNS on `wlan0` in systemd-resolved (no avahi); `setup.py` turns it on globally |
 | `/boot/fixup.scr` | Only with `SD_SAFE_MODE=1`: SD slot limited to 50 MHz high-speed |
 | `/boot/armbianEnv.txt` | `serialcon=ttyFIQ0`, so the kernel console reaches the debug UART |
 
@@ -46,8 +46,9 @@ from the image if it was prepared before, otherwise generated; the script prints
   3.3 V. Armbian's default `serialcon=ttyS2` prints nothing after U-Boot on this kernel,
   because the FIQ debugger owns that UART as `ttyFIQ0`.
 - **WiFi** is an AIC8800D80 (module marked Quectel), supported by this build.
-- **mDNS:** the minimal image has no avahi; the networkd drop-in enables it in
-  systemd-resolved instead.
+- **mDNS:** the minimal image has no avahi, so systemd-resolved does mDNS. The image's networkd
+  drop-in turns it on for `wlan0`, but Debian builds resolved with mDNS off globally, so it does
+  nothing until [pyinfra/setup.py](pyinfra/setup.py) turns it on globally.
 
 ## First setup (after first boot)
 
@@ -61,6 +62,9 @@ RTL8812AU on USB.
 ```bash
 cd pyinfra && pyinfra inventory.py setup.py --use-sudo-password   # later runs: no flag needed
 ```
+
+[docs/board-changes.md](docs/board-changes.md) maps everything the image preparation and the deploys
+add on top of stock Armbian: where each piece sits, what it's for, and which script installs it.
 
 ## WFB-NG (after first boot)
 

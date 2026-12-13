@@ -9,7 +9,7 @@
 - DKMS builds limited to 2 jobs (the board restarted during a 4-job build).
 - mDNS in systemd-resolved, so <hostname>.local resolves. Debian builds resolved with mDNS
   off globally, and the image's per-link drop-in for wlan0 does nothing until it's on.
-  No avahi: it would fight resolved for UDP 5353.
+  avahi stays off: the minimal image doesn't ship it, and it would fight resolved for UDP 5353.
 """
 
 from io import StringIO
@@ -60,8 +60,9 @@ apt.packages(name="Install tools", packages=["btop"])
 
 # --- mDNS via systemd-resolved -----------------------------------------------------
 
-# avahi would fight resolved for UDP 5353.
-apt.packages(name="No avahi (resolved does mDNS)", packages=["avahi-daemon", "libnss-mdns"],
+# The minimal image has no avahi; make sure nothing pulls it in, as it would fight resolved
+# for UDP 5353.
+apt.packages(name="Keep avahi off (resolved does mDNS)", packages=["avahi-daemon", "libnss-mdns"],
              present=False)
 
 mdns = files.put(
