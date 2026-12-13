@@ -35,6 +35,9 @@ DRIVER_COMMIT = "3577999972f350a2213e7509ae1f371b99fc96ab"  # branch v5.2.20
 DKMS_NAME = "realtek-rtl88xxau"
 DKMS_VERSION = "5.2.20.2~20190429"
 DKMS_SRC = f"/usr/src/{DKMS_NAME}-{DKMS_VERSION}"
+# The board restarted during a 4-job build (most likely the supply sagging), so build with 2.
+# The driver's dkms.conf runs make -j$(nproc) itself, ignoring DKMS's parallel_jobs.
+BUILD_JOBS = 2
 
 WFB_RELEASE = "release-26.11"
 USER = host.data.get("ssh_user", "chris")
@@ -61,7 +64,16 @@ if new_source:
             f"rm -rf {DKMS_SRC}",
             f"git clone -q -b v5.2.20 {DRIVER_REPO} {DKMS_SRC}",
             f"git -C {DKMS_SRC} -c advice.detachedHead=false checkout -q {DRIVER_COMMIT}",
+            f"sed -i 's/^PROCS_NUM=.*/PROCS_NUM={BUILD_JOBS}/' {DKMS_SRC}/dkms.conf",
         ],
+    )
+else:
+    # Source from before BUILD_JOBS existed: fix it in place.
+    files.line(
+        name=f"Build the driver with {BUILD_JOBS} jobs",
+        path=f"{DKMS_SRC}/dkms.conf",
+        line=r"^PROCS_NUM=.*",
+        replace=f"PROCS_NUM={BUILD_JOBS}",
     )
 
 # Steps that would otherwise check inside their shell commands decide here, from facts,
@@ -200,11 +212,12 @@ files.put(
     dest="/etc/udev/rules.d/60-rockchip-mpp.rules",
     mode="644",
 )
-mpp_dev = host.get_fact(File, "/dev/mpp_service") or {}
+# stat, not the File fact: that only describes regular files, not this character device.
+mpp_group = host.get_fact(Command, "stat -c %G /dev/mpp_service 2>/dev/null || true")
 server.shell(
     name="Apply the encoder device permissions",
     # One trigger per device: udevadm ANDs name and subsystem filters in a single call.
-    commands=[] if mpp_dev.get("group") == "video" else [
+    commands=[] if mpp_group == "video" else [
         "udevadm control --reload",
         "udevadm trigger --action=add --name-match=mpp_service",
         "udevadm trigger --action=add --name-match=rga",

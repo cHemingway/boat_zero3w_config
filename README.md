@@ -49,6 +49,19 @@ from the image if it was prepared before, otherwise generated; the script prints
 - **mDNS:** the minimal image has no avahi; the networkd drop-in enables it in
   systemd-resolved instead.
 
+## First setup (after first boot)
+
+[pyinfra/setup.py](pyinfra/setup.py) gets a fresh board ready for the other deploys: passwordless
+sudo for the SSH user, apt full-upgrade (rebooting only when something was upgraded), btop, and mDNS
+in systemd-resolved so `boat-zero3w.local` resolves. Debian ships resolved with mDNS off globally,
+so the image's `wlan0` drop-in alone does nothing. It also caps DKMS builds at 2 jobs: the board
+restarted during a 4-job driver build, most likely the supply sagging with every core busy and the
+RTL8812AU on USB.
+
+```bash
+cd pyinfra && pyinfra inventory.py setup.py --use-sudo-password   # later runs: no flag needed
+```
+
 ## WFB-NG (after first boot)
 
 [pyinfra/wfb_ng.py](pyinfra/wfb_ng.py) sets the board up as the boat ("drone") end of a
@@ -63,7 +76,7 @@ OrbStack; native on Apple Silicon) into `rockchip-gst/out/`.
 
 ```bash
 rockchip-gst/build.sh
-cd pyinfra && pyinfra inventory.py wfb_ng.py   # --use-sudo-password if sudo needs one
+cd pyinfra && pyinfra inventory.py wfb_ng.py
 ```
 
 [scripts/](scripts/) holds the board's top-level video sources for WFB-NG: `wfb-test-video`

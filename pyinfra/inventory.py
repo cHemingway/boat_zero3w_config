@@ -8,5 +8,5 @@ if _1password_agent.exists():
     os.environ["SSH_AUTH_SOCK"] = str(_1password_agent)
 
 boat = [
-    ("192.168.0.193", {"ssh_user": "chris"}),
+    ("boat-zero3w.local", {"ssh_user": "chris"}),
 ]
