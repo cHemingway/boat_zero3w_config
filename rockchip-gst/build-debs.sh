@@ -27,8 +27,13 @@ echo "$SOURCES" | while read -r name url commit; do
         [ -e "$patch" ] && git -C "/src/$name" apply --verbose "$patch"
     done
     cd "/src/$name"
-    # Put the pinned commit in the package version, so a new pin upgrades the board.
-    sed -i "1s/(\([^)]*\))/(\1+git$(echo "$commit" | cut -c1-12))/" debian/changelog
+    # Put the pinned commit (and a hash of our patches) in the package version, so a new pin
+    # or a changed patch upgrades the board.
+    ver="+git$(echo "$commit" | cut -c1-12)"
+    if ls /patches/"$name"/*.patch >/dev/null 2>&1; then
+        ver="$ver.p$(cat /patches/"$name"/*.patch | sha256sum | cut -c1-8)"
+    fi
+    sed -i "1s/(\([^)]*\))/(\1$ver)/" debian/changelog
     apt-get build-dep -y -qq --no-install-recommends . >/dev/null
     dpkg-buildpackage -b -us -uc -j"$(nproc)" >"/out/$name.build.log" 2>&1 || {
         tail -50 "/out/$name.build.log"; exit 1; }
