@@ -138,6 +138,9 @@ Modules always load after that, so `imx708_boat` never got linked in. A udev rul
 sensor. That script rebinds the CSI D-PHY and ISP drivers and restarts `rkaiq_3A`. Images that build
 sensor drivers into the kernel don't hit this.
 
+[docs/video-path.md](docs/video-path.md) shows the video path end to end, which steps copy data
+in RAM and which just pass pointers, and the board's DDR bandwidth.
+
 **Recording and streaming.** The ISP takes the full 2304x1296 frame. Its main path feeds recording
 at that size; its self path, with its own hardware scaler, gives 720p for WFB-NG. So no RGA and no
 CPU work. `wfb-camera [RECORD_DIR|none] [STREAM_BPS] [RECORD_BPS]` runs both: 720p30 H.264 CBR
