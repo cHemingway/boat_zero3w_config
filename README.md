@@ -151,6 +151,23 @@ rkaiq only runs 3A (exposure, white balance) while the ISP's **main** path strea
 self path alone leaves the sensor at whatever exposure it last had, so `wfb-camera none` still runs
 the main path, into `fakesink`.
 
+**Latency** (720p30 H.264, 4 Mbit/s, to a Mac over home WiFi, ffmpeg decoding). Measured with the
+camera filming a millisecond clock on the Mac's screen, plus per-stage probes:
+
+| Stage | Median | Measured with |
+|---|---|---|
+| Clock on screen → ISP frame-start timestamp | 79 ms | `bench/camstamp.py`: frames stamped with capture wall time, board/Mac clock offset measured to ±2 ms |
+| ISP frame start → frame in the app | 18 ms | `bench/camlat.py` (mostly the 17 ms sensor readout) |
+| Queue + H.264 encode + packetise + send | 9 ms | `bench/camlat.py` |
+| WiFi | ~2 ms | ping |
+| Mac: last packet in → decoded frame | 40 ms | relay script, keyframe-aligned |
+
+Filming the screen end to end gave about 190–210 ms. The board's share, from readout start to the
+packet leaving, is 27 ms. Most of the first row is probably the Mac and browser taking time to show
+the clock, which a real scene doesn't have, so true glass-to-glass should be nearer 100 ms plus the
+viewer's display delay. That's an inference: the display delay wasn't measured on its own. Those
+end-to-end runs also had exposure stuck at 30 ms (the self-path-only 3A problem above).
+
 ## TODO
 
 - **Calibrate white balance.** The AWB light-source detection regions in the IQ file come from the
