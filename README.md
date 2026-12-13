@@ -81,7 +81,13 @@ decoded 1080p clip; WFB branch is 720p H.264 at 4 Mbit/s CBR into WFB-NG.
 | 720p60 | 1080p30 H.265, 20 Mbit/s | 30.3 s | 63% | – | keeps up |
 | 720p30 | 1080p60 H.265, 20 Mbit/s | 30.3 s | 81% | – | keeps up |
 | 720p60 | 1080p60 H.265 or H.264 | 34.5–36 s | 82% | – | can't keep up |
+| 720p30 | 2304x1296p30 H.265, 20 Mbit/s | 30.3 s | 68% | 24% | 0 dropped, all frames recorded |
+| 720p30 | 2304x1296p30 H.264 L5.1, 25 Mbit/s | 30.4 s | 64% | 22% | 0 dropped, all frames recorded |
 
 Encoder latency is about 14–16 ms median for both H.264 and H.265 (under one frame). At 4 Mbit/s
 1080p, `mpph264enc` matches x264 ultrafast (39.7 dB PSNR) and `mpph265enc` is about 2 dB better.
 The second encoder (VEPU2) is JPEG-only in practice on the RK3566, so both streams share RKVENC.
+
+The 2304x1296 rows (`matrix-1296.sh`, clip from `make-clips.sh`) are the IMX708's full binned frame.
+Run flat out, that pair takes about 24 s for 30 s of video, so the encoder tops out near 37 fps at
+this size. 30 fps leaves headroom. H.264 at this size needs level 5.1.
