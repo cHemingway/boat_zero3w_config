@@ -73,14 +73,14 @@ the same time: copy them and the clips from `make-clips.sh` to `~/bench` on the 
 `matrix.sh` (load) or `enclat.py` (per-frame encoder latency, needs `python3-gi`). Source is a
 decoded 1080p clip; WFB branch is 720p H.264 at 4 Mbit/s CBR into WFB-NG.
 
-| Run (30 s) | Wall time | RKVENC util | CPU | Result |
-|---|---|---|---|---|
-| WFB only, 30 fps | 30.2 s | 15% | 15% | 0 dropped |
-| WFB + 1080p H.265 20 Mbit/s recording, 30 fps | 30.2 s | 50% | 24% | 0 dropped, all frames recorded |
-| WFB + 1080p H.264 25 Mbit/s recording, 30 fps | 30.3 s | 50% | 25% | 0 dropped, all frames recorded |
-| WFB 720p60 + 1080p30 H.265 recording | 30.3 s | 63% | – | keeps up |
-| WFB 720p30 + 1080p60 H.265 recording | 30.3 s | 81% | – | keeps up |
-| WFB + 1080p60 recording (either codec) | 34.5–36 s | 82% | – | can't keep up |
+| WFB stream | Recording | Wall time (30 s clip) | RKVENC util | CPU | Result |
+|---|---|---|---|---|---|
+| 720p30 | none | 30.2 s | 15% | 15% | 0 dropped |
+| 720p30 | 1080p30 H.265, 20 Mbit/s | 30.2 s | 50% | 24% | 0 dropped, all frames recorded |
+| 720p30 | 1080p30 H.264, 25 Mbit/s | 30.3 s | 50% | 25% | 0 dropped, all frames recorded |
+| 720p60 | 1080p30 H.265, 20 Mbit/s | 30.3 s | 63% | – | keeps up |
+| 720p30 | 1080p60 H.265, 20 Mbit/s | 30.3 s | 81% | – | keeps up |
+| 720p60 | 1080p60 H.265 or H.264 | 34.5–36 s | 82% | – | can't keep up |
 
 Encoder latency is about 14–16 ms median for both H.264 and H.265 (under one frame). At 4 Mbit/s
 1080p, `mpph264enc` matches x264 ultrafast (39.7 dB PSNR) and `mpph265enc` is about 2 dB better.
