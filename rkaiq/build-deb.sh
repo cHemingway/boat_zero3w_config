@@ -7,7 +7,8 @@ set -eu
 # older 5.10-era rkaiq releases don't, and the ISP would reject their parameter buffers.
 URL=https://github.com/khadas/external_camera_engine_rkaiq.git
 COMMIT=88679424c1d225bcad699e84759a57108de6c8be  # khadas-edges-6.1.y-v1.1.1_20240920
-VERSION=6.0.8+git$(echo $COMMIT | cut -c1-12)
+# The patches' hash too, so a patch change gives a new version that apt installs.
+VERSION=6.0.8+git$(echo $COMMIT | cut -c1-12).p$(cat /patches/*.patch | sha256sum | cut -c1-8)
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq

@@ -102,7 +102,8 @@ the Raspberry Pi driver, 2 lanes only). What's needed on top:
 - [rkaiq/build.sh](rkaiq/build.sh): builds Rockchip's 3A engine (rkaiq) for the RK356x ISP as a .deb, in
   the same arm64 container setup as `rockchip-gst/`. It uses Khadas' copy of the 6.1 SDK's rkaiq,
   because its ISP21 parameter header matches this kernel's. The 5.10-era rkaiq builds (Radxa's .deb and
-  others) don't match it. One patch brings `rk-camera-module.h` up to date.
+  others) don't match it. One patch brings `rk-camera-module.h` up to date; another lets `rkaiq_3A_server` pick an IQ
+  scene (`RKAIQ_SCENE`, for HDR below).
 - [camera/tools/rpi_to_rkaiq.py](camera/tools/rpi_to_rkaiq.py): writes
   [camera/iq/imx708_arducam-b0310_m12-120.json](camera/iq/) from a libcamera tuning file. It fills in
   sensor gain and exposure, black level, AWB gains, CCMs and lens shading (the ALSC tables resampled to
@@ -167,11 +168,25 @@ camera starts in HDR at boot. rkaiq reads the mode's timing (pixel rate, line le
 starts, so the mode has to be right before `rkaiq_3A` starts. `sudo camera-hdr on|off`, with the
 camera stopped, switches until the next reboot and restarts `rkaiq_3A`.
 
-Indoors, window in frame, same settings otherwise: pixels at 250 or above went from 2.3% to 0.35%,
-and the street outside the window and the curtain texture show. HDR looks flatter and slightly less
-saturated: the ISP's gamma and colour matrix are tuned for linear data, and AE meters the
-tone-mapped image. HDR's exposure also moves in steps of 32 lines (0.2 ms), against 2 in the
-binned mode.
+The IQ file has a second scene, `hdr/day`, for this mode. Comparing the same frame in both modes,
+the HDR output follows the long exposure almost linearly up to where the linear mode clips, then
+squeezes the extra highlight range into the top codes. Metering that, AE settled on 1.5x the
+exposure and brighter mid-tones, which looked flat. The HDR scene scales the AE setpoints by 0.75
+and raises saturation (`cproc` 128 → 140). Raising contrast as well re-clipped the highlights.
+`rkaiq_3A_server` always loads a file's first scene, so a patch
+([rkaiq/patches](rkaiq/patches/)) adds `RKAIQ_SCENE=main/sub`. The service starts through
+`/usr/local/sbin/rkaiq-3a-start`, which sets it to `hdr/day` when the sensor is in HDR.
+
+Indoors, window in frame (2304x1296 Y channel):
+
+| | Mean Y | Pixels ≥ 250 | Window mean | Chroma |
+|---|---|---|---|---|
+| Linear mode | 113.7 | 2.58% | 187 | 8.8 |
+| HDR, normal scene | 125.3 | 0.39% | 166 | 12.7 |
+| HDR, `hdr/day` scene | 113.5 | 0.39% | 169 | 13.4 |
+
+The street outside the window and the curtain texture show in HDR. HDR's exposure moves in steps
+of 32 lines (0.2 ms), against 2 in the binned mode, and its shortest is 128 lines (0.9 ms).
 
 **Latency** (720p30 H.264, 4 Mbit/s, to a Mac over home WiFi, ffmpeg decoding). Measured with the
 camera filming a millisecond clock on the Mac's screen, plus per-stage probes:
@@ -198,11 +213,11 @@ end-to-end runs also had exposure stuck at 30 ms (the self-path-only 3A problem 
 - **B0310 lens shading.** Regenerate the IQ file with the B0310's own libcamera tuning file
   (`rpi_to_rkaiq.py --tuning ...`), then check a flat white target (corner vs centre brightness and
   tint).
-- **Tune HDR.** The Pi meters HDR exposure from the sensor's own linear histogram, sent in the
-  CSI embedded data, because the tone-mapped image doesn't respond linearly to exposure. Here rkaiq
-  meters the tone-mapped image. A second scene in the IQ file with its own AE target, gamma and
-  saturation for HDR would help; capturing the embedded data needs the sensor's metadata stream
-  routed through the D-PHY (the Rockchip driver doesn't expose it).
+- **Tune HDR outdoors.** The `hdr/day` scene was tuned on one indoor scene. Check it in daylight
+  over water, and whether the 0.9 ms shortest exposure is too long in bright sun. The Pi meters HDR
+  exposure from the sensor's own linear histogram, sent in the CSI embedded data; capturing that
+  needs the sensor's metadata stream routed through the D-PHY (the Rockchip driver doesn't expose
+  it).
 
 - **Upstream the IMX708 mode fix.** Send the `imx708-boat.patch` mode change (2304x1296 instead of
   1920x1080, listed first, for both the binned and the HDR mode) to armbian/linux-rockchip for the built-in `imx708` driver. Once it's in

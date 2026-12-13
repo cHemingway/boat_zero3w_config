@@ -15,6 +15,12 @@ this script doesn't touch carry over: noise reduction, sharpening, AE strategy..
 - lens shading: libcamera's ALSC tables (16x12 Cr/Cb per CT plus luminance), resampled to the
   ISP's 17x17 vertex grid per Bayer channel for each output mode, at two vignetting strengths.
 
+Then adds a second scene, hdr/day, for the sensor's own HDR mode (rkaiq_3A_server picks it with
+RKAIQ_SCENE=hdr/day; see ../../rkaiq/patches). That mode outputs the long exposure's response
+almost linearly up to where the linear mode clips, then compresses the extra highlight range into
+the top codes. So AE, metering the compressed image, settles on brighter mid-tones and the image
+looks flat: the HDR scene lowers the AE setpoints and adds some saturation.
+
 AWB's illuminant detection regions (uv/xy) stay as in the template: they are sensor-specific and
 need Rockchip's tuning tool with raw captures to calibrate properly.
 """
@@ -54,6 +60,12 @@ CIS_FLIP = 0
 # Readout rotated 180 degrees (overlay rotation property): shading grids are in readout order.
 ROTATE_180 = True
 FPS = 30
+# The HDR scene's changes from the normal one, tuned on an indoor scene with a window: AE
+# setpoints scaled so mid-tones match the linear mode (0.6 pushed AE to 10 ms and 7x gain), and
+# the colour processing block's saturation (128 = unchanged). Its contrast stays at 128: raising
+# it clipped the highlights HDR had kept.
+HDR_SETPOINT_SCALE = 0.75
+HDR_SATURATION = 140
 
 
 def fetch(path_or_url, cache_name):
@@ -251,6 +263,15 @@ def main():
     lsc["alscCoef"]["illAll_len"] = len(ills)
     lsc["tbl"]["tableAll"] = tables
     lsc["tbl"]["tableAll_len"] = len(tables)
+
+    # --- HDR scene: the normal one with the AE and colour changes above ------------------------
+    h = copy.deepcopy(s)
+    dy = h["ae_calib"]["LinearAeCtrl"]["DySetpoint"]
+    dy["DySetpoint"] = [round(v * HDR_SETPOINT_SCALE, 1) for v in dy["DySetpoint"]]
+    h["cproc"]["param"]["saturation"] = HDR_SATURATION
+    iq["main_scene"] = [iq["main_scene"][0],
+                        {"name": "hdr", "sub_scene": [{"name": "day", "scene_isp21": h}], "sub_scene_len": 1}]
+    iq["main_scene_len"] = len(iq["main_scene"])
 
     out = os.path.abspath(args.output)
     os.makedirs(os.path.dirname(out), exist_ok=True)

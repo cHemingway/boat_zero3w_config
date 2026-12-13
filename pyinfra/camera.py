@@ -143,7 +143,8 @@ files.put(
     src=StringIO("""#!/bin/sh
 # Managed by pyinfra (camera.py). Usage: camera-hdr on|off (as root, with the camera stopped).
 # Switch the IMX708 between its on-sensor HDR mode and the plain binned mode, both 2304x1296,
-# then restart rkaiq, which reads the mode's timing only when it starts. Lasts until reboot.
+# then restart rkaiq, which reads the mode's timing and picks its IQ scene only when it starts.
+# Lasts until reboot.
 set -e
 case $1 in on) v=1 ;; off) v=0 ;; *) echo "usage: camera-hdr on|off" >&2; exit 2 ;; esac
 for d in /sys/class/video4linux/v4l-subdev*; do
@@ -178,6 +179,26 @@ iq = []
 for path in sorted((REPO / "camera" / "iq").glob("*.json")):
     iq.append(files.put(name=f"Install IQ file {path.name}", src=str(path), dest=f"/etc/iqfiles/{path.name}"))
 
+# The IQ file has a scene for the sensor's HDR mode (camera/tools/rpi_to_rkaiq.py); start rkaiq
+# with it when the sensor is in that mode. RKAIQ_SCENE comes from rkaiq/patches.
+aiq_start = files.put(
+    name="Install rkaiq-3a-start",
+    src=StringIO("""#!/bin/sh
+# Managed by pyinfra (camera.py). Start rkaiq_3A_server with the IQ scene for the IMX708's mode:
+# hdr/day in its on-sensor HDR mode, otherwise the file's first scene (normal/day).
+for d in /sys/class/video4linux/v4l-subdev*; do
+    grep -qs imx708 "$d/name" && sd=/dev/${d##*/}
+done
+if [ -n "$sd" ] && v4l2-ctl -d "$sd" --get-ctrl wide_dynamic_range 2>/dev/null | grep -q ": 1$"; then
+    export RKAIQ_SCENE=hdr/day
+fi
+echo "rkaiq-3a-start: IQ scene ${RKAIQ_SCENE:-normal/day}"
+exec /usr/bin/rkaiq_3A_server "$@"
+"""),
+    dest="/usr/local/sbin/rkaiq-3a-start",
+    mode="755",
+)
+
 unit = files.put(
     name="Install the rkaiq_3A service",
     src=StringIO("""# Managed by pyinfra (camera.py)
@@ -188,7 +209,7 @@ ConditionPathExistsGlob=/dev/media*
 After=systemd-udev-settle.service
 
 [Service]
-ExecStart=/usr/bin/rkaiq_3A_server
+ExecStart=/usr/local/sbin/rkaiq-3a-start
 Restart=on-failure
 RestartSec=2
 
@@ -200,7 +221,7 @@ WantedBy=multi-user.target
 systemd.daemon_reload(name="Reload systemd for the rkaiq_3A unit", _if=unit.did_change)
 systemd.service(name="Enable rkaiq_3A", service="rkaiq_3A", running=True, enabled=True)
 systemd.service(name="Restart rkaiq_3A for the new engine or IQ files", service="rkaiq_3A",
-                restarted=True, _if=any_changed(rkaiq, unit, *iq))
+                restarted=True, _if=any_changed(rkaiq, unit, aiq_start, *iq))
 
 # v4l2src prefers the ISP's multi-planar NV12M, which the MPP encoder can only take by copying
 # every frame on the CPU; this LD_PRELOAD shim hides it so v4l2src uses plain NV12 (zero-copy).

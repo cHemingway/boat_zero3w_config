@@ -1,0 +1,30 @@
+rkaiq_3A_server always uses the IQ file's first scene. RKAIQ_SCENE=main/sub picks another, through
+rk_aiq_uapi2_sysctl_preInit_scene (used for the IMX708's on-sensor HDR mode).
+
+diff --git a/rkaiq_3A_server/rkaiq_3A_server.cpp b/rkaiq_3A_server/rkaiq_3A_server.cpp
+index c6aa43e..1e9ae89 100644
+--- a/rkaiq_3A_server/rkaiq_3A_server.cpp
++++ b/rkaiq_3A_server/rkaiq_3A_server.cpp
+@@ -143,6 +143,22 @@ int rkaiq_get_media_info(struct rkaiq_media_info *media_info)
+ static void init_engine(struct rkaiq_media_info *media_info)
+ {
+     int index;
++    const char *scene = getenv("RKAIQ_SCENE");
++
++    /* RKAIQ_SCENE=main/sub picks an IQ file scene other than the first. */
++    if (scene && *scene) {
++        char main_scene[64] = "", *sub_scene;
++
++        snprintf(main_scene, sizeof(main_scene), "%s", scene);
++        sub_scene = strchr(main_scene, '/');
++        if (sub_scene) {
++            *sub_scene++ = '\0';
++            DBG("%s: IQ scene %s/%s\n", media_info->sensor_entity_name, main_scene, sub_scene);
++            rk_aiq_uapi2_sysctl_preInit_scene(media_info->sensor_entity_name, main_scene, sub_scene);
++        } else {
++            ERR("RKAIQ_SCENE=%s: expected main/sub\n", scene);
++        }
++    }
+ 
+     media_info->aiq_ctx = rk_aiq_uapi2_sysctl_init(media_info->sensor_entity_name,
+                                                   IQ_PATH, NULL, NULL);
