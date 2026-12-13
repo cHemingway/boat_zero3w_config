@@ -147,6 +147,10 @@ MPEG-TS file under `~/recordings`. MPEG-TS is used so a recording survives a pow
 Live camera, 30 s run: 912 frames recorded (30.0 fps), RKVENC 61% average (66% peak), CPU 16%,
 55 °C peak, 0 WFB packets dropped.
 
+rkaiq only runs 3A (exposure, white balance) while the ISP's **main** path streams. Streaming the
+self path alone leaves the sensor at whatever exposure it last had, so `wfb-camera none` still runs
+the main path, into `fakesink`.
+
 ## TODO
 
 - **Calibrate white balance.** The AWB light-source detection regions in the IQ file come from the

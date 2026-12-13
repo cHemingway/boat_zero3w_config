@@ -202,7 +202,9 @@ self=$(media-ctl -d /dev/media0 -e rkisp_selfpath)
 stream="v4l2src device=$self io-mode=dmabuf ! video/x-raw,format=NV12,width=1280,height=720,framerate=30/1 \\
     ! queue max-size-buffers=4 ! mpph264enc bps=$stream_bps rc-mode=cbr gop=30 \\
     ! h264parse config-interval=-1 ! rtph264pay mtu=1400 pt=96 ! udpsink host=127.0.0.1 port=5602 sync=false"
-record=""
+# rkaiq only runs 3A (exposure, white balance) while the main path streams: when not recording,
+# still run it, into fakesink.
+record="v4l2src device=$main io-mode=dmabuf ! video/x-raw,format=NV12,width=2304,height=1296 ! fakesink sync=false"
 if [ "$dir" != none ]; then
     mkdir -p "$dir"
     record="v4l2src device=$main io-mode=dmabuf ! video/x-raw,format=NV12,width=2304,height=1296,framerate=30/1 \\
