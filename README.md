@@ -65,3 +65,23 @@ cd pyinfra && pyinfra inventory.py wfb_ng.py   # --use-sudo-password if sudo nee
 
 The first run leaves the ground-station key in `~/gs.key` on the board; install it on the
 ground station as `/etc/gs.key` (mode 600) and delete it from the board.
+
+## Encoder benchmarks
+
+[bench/](bench/) holds the scripts used to check that the RK3566 can stream to WFB-NG and record at
+the same time: copy them and the clips from `make-clips.sh` to `~/bench` on the board, then run
+`matrix.sh` (load) or `enclat.py` (per-frame encoder latency, needs `python3-gi`). Source is a
+decoded 1080p clip; WFB branch is 720p H.264 at 4 Mbit/s CBR into WFB-NG.
+
+| Run (30 s) | Wall time | RKVENC util | CPU | Result |
+|---|---|---|---|---|
+| WFB only, 30 fps | 30.2 s | 15% | 15% | 0 dropped |
+| WFB + 1080p H.265 20 Mbit/s recording, 30 fps | 30.2 s | 50% | 24% | 0 dropped, all frames recorded |
+| WFB + 1080p H.264 25 Mbit/s recording, 30 fps | 30.3 s | 50% | 25% | 0 dropped, all frames recorded |
+| WFB 720p60 + 1080p30 H.265 recording | 30.3 s | 63% | – | keeps up |
+| WFB 720p30 + 1080p60 H.265 recording | 30.3 s | 81% | – | keeps up |
+| WFB + 1080p60 recording (either codec) | 34.5–36 s | 82% | – | can't keep up |
+
+Encoder latency is about 14–16 ms median for both H.264 and H.265 (under one frame). At 4 Mbit/s
+1080p, `mpph264enc` matches x264 ultrafast (39.7 dB PSNR) and `mpph265enc` is about 2 dB better.
+The second encoder (VEPU2) is JPEG-only in practice on the RK3566, so both streams share RKVENC.
