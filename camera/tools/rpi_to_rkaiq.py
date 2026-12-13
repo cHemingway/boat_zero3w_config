@@ -62,6 +62,18 @@ CIS_FLIP = 0
 # Readout rotated 180 degrees (overlay rotation property): shading grids are in readout order.
 ROTATE_180 = True
 FPS = 30
+# AWB is limited to daylight: the boat is outdoors, and the template's white-point regions (an
+# OV13850's) took cloudy daylight for ~4000 K fluorescent, leaving a green-cyan cast. White points
+# that fall in the other light sources' regions are ignored, and rkaiq's outdoor clip keeps the
+# colour temperature >= 5000 K in bright light. Indoor tungsten or fluorescent light comes out
+# warm or green as a result.
+AWB_LIGHTS = ("D50", "D65", "D75")
+# AWB damping (weight of the previous gains each update; the template's 0.7-0.9 took 30-40 s
+# to settle from a cold start).
+AWB_DAMP = {"dFStep": 0.05, "dFMin": 0.3, "dFMax": 0.6}
+# Added to the HDR scene's AWB gains (R, Gr, Gb, B): AWB settles greener in HDR than in the
+# linear mode (white walls R/G 0.85 vs 0.95, B/G 0.91 vs 0.94).
+HDR_AWB_OFFSET = [0.12, 0, 0, 0.05]
 # The HDR scene's changes from the normal one, tuned on an indoor scene with a window: AE
 # setpoints scaled so mid-tones match the linear mode (0.6 pushed AE to 10 ms and 7x gain), and
 # the colour processing block's saturation (128 = unchanged). Its contrast stays at 128: raising
@@ -248,6 +260,17 @@ def main():
     for ls in s["wb_v21"]["autoPara"]["lightSources"]:
         if ls["name"] in gains:
             ls["standardGainValue"] = gains[ls["name"]]
+    # Daylight only, with this sensor's gains for the fallbacks: the first frames and too few white
+    # points (night) start from D50, the day fallbacks are D50 (dim) to D65 (bright).
+    for ls in s["wb_v21"]["autoPara"]["lightSources"]:
+        if ls["name"] not in AWB_LIGHTS:
+            ls["staWeight"] = [0] * len(ls["staWeight"])
+        ls["defaultDayGainLow"], ls["defaultDayGainHigh"] = gains["D50"], gains["D65"]
+    ext = s["wb_v21"]["autoExtPara"]
+    ext["lightSourceForFirstFrame"] = "D50"
+    ext["defaultNightGain"] = gains["D50"]
+    ext["dampFactor"].update(AWB_DAMP)
+    ext["wbGainDaylightClip"]["enable"] = 1
     # Fixed daylight gains for manual mode (CALIB_WB_MODE_MANUAL), if auto misbehaves.
     s["wb_v21"]["manualPara"]["mode"] = "CALIB_MWB_MODE_WBGAIN"
     s["wb_v21"]["manualPara"]["cfg"]["mwbGain"] = gains["D50"]
@@ -298,6 +321,7 @@ def main():
     dy = h["ae_calib"]["LinearAeCtrl"]["DySetpoint"]
     dy["DySetpoint"] = [round(v * HDR_SETPOINT_SCALE, 1) for v in dy["DySetpoint"]]
     h["cproc"]["param"]["saturation"] = HDR_SATURATION
+    h["wb_v21"]["autoExtPara"]["wbGainOffset"] = {"enable": 1, "offset": HDR_AWB_OFFSET}
     for t in h["lsc_v2"]["tbl"]["tableAll"]:
         for ch in ("lsc_samples_red", "lsc_samples_greenR", "lsc_samples_greenB", "lsc_samples_blue"):
             t[ch]["uCoeff"] = [round(v * HDR_LSC_SCALE) for v in t[ch]["uCoeff"]]

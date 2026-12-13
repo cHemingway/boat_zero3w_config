@@ -96,13 +96,45 @@ range (`headroom_gamma()`).
 clipped ones. By eye, both are far better than before. Knee 0.5 is used: mid-tones and corners
 keep the normal scene's levels, at the cost of compressing the brightest quarter of the old range.
 
+## White balance: the green cast
+
+- **It was AWB, in both modes.** HDR frames first looked greener than linear (frame G/R
+  1.21 vs 1.12). Neutral patches (white walls, a white lid) and rkaiq's AWB log
+  (`persist_camera_engine_log=0x2ff3`) show why:
+  - AWB starts every stream from (R 1.11, B 2.25), strongly blue-corrected, and recalculates only
+    about every 1.2 s, with damping 0.7–0.9. It takes 30–40 s to settle, so grabs after 5–15 s
+    caught it part-way. That's why two HDR grabs 16 s apart differed by 0.2 in R/G.
+  - Even settled, it picks the wrong light. In cloudy daylight, linear settled at (1.67, 2.08),
+    about TL84 (4000 K); the D65 gains from the Pi's CT curve are (2.14, 1.70). Too little red
+    gives the cyan-green walls (R/G 0.73).
+  - HDR finds about 10× fewer white points than linear (about 60 vs 600), so it's slower still.
+  - With fixed D65 gains (manual WB), walls in both modes measure R/G 1.03–1.13, B/G 0.82–1.08:
+    near neutral, and HDR within about 0.05 of linear. So the HDR mode itself adds little cast.
+
+  The cause is the AWB white-point detection regions, still the OV13850 template's. Fixed for
+  daylight (`AWB_*` and `HDR_AWB_OFFSET` in the generator, both scenes unless noted):
+  - Only D50, D65 and D75 count: the indoor light sources' `staWeight` is 0. rkaiq's own outdoor
+    daylight clip (`wbGainDaylightClip`, ≥ 5000 K in bright light) is on.
+  - The first-frame and night fallback gains are this sensor's D50 (they were an OV13850's, the
+    (1.11, 2.25) start); the day fallbacks are D50 to D65.
+  - Damping 0.3–0.6 instead of 0.7–0.9.
+  - HDR scene only: `wbGainOffset` R +0.12, B +0.05. It still settled greener than linear
+    (R/G 0.85 vs 0.95); +0.2 R overshot to 1.04.
+
+  | White walls, R/G and B/G | Linear | HDR |
+  |---|---|---|
+  | Template AWB, 15 s | 0.73, 1.12 | 0.72–0.83, 0.90–1.14 (drifting) |
+  | Daylight-only AWB, 5 s and 15 s | 0.95, 0.94 | 0.85, 0.91 |
+  | + HDR offset, 5 s and 15 s | 0.97, 0.93 | 0.96–0.98, 0.93–0.96 |
+  | Fixed D65 gains, for reference | 1.03–1.07, 0.82–0.91 | 1.08–1.13, 0.85–0.86 |
+
+  Now settled by 5 s, and steady. Indoor tungsten or fluorescent light will come out warm or
+  green; proper region calibration (Rockchip's tool, or derived from the Pi's CT curve) would fix
+  that.
 ## Open
 
-- **Green cast in HDR.** HDR frames are greener than linear ones of the same scene: frame G/R
-  1.21 vs 1.12, and 1.3 with the headroom change. It's there before any tuning, so it comes from
-  the sensor's HDR output or from how AWB reads it. Scaling AWB's white-point luminance limits
-  (they're measured after LSC) to match the halved levels changed nothing, so that edit was
-  dropped. Next: compare rkaiq's chosen AWB gains in both modes, or calibrate AWB for this mode.
+- **AWB calibration.** Daylight-only AWB was tuned in one room, in cloudy daylight. The HDR offset
+  in particular may not hold in sun or over water.
 - **Outdoors.** Untested over water or in sun. The shortest HDR exposure is 128 lines (0.86 ms),
   which may be too long in bright sun.
 - **DRC.** It works in linear mode but sits before lens shading. Lifting shadows with DRC while AE

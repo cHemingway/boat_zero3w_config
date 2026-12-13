@@ -212,8 +212,10 @@ end-to-end runs also had exposure stuck at 30 ms (the self-path-only 3A problem 
 ## TODO
 
 - **Calibrate white balance.** The AWB light-source detection regions in the IQ file come from the
-  template sensor (OV13850). Indoors the image is slightly cool. Calibrating needs raw captures of a
-  grey card under several lights, with Rockchip's tuning tool.
+  template sensor (OV13850), which took cloudy daylight for 4000 K fluorescent. For now AWB only
+  uses the daylight sources (D50–D75), so indoor tungsten or fluorescent light comes out warm or
+  green. Calibrating properly needs raw captures of a grey card under several lights, with
+  Rockchip's tuning tool, or regions derived from the Pi's CT curve.
 - **B0310 lens shading.** Regenerate the IQ file with the B0310's own libcamera tuning file
   (`rpi_to_rkaiq.py --tuning ...`), then check a flat white target (corner vs centre brightness and
   tint).
