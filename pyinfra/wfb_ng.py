@@ -38,6 +38,11 @@ DKMS_SRC = f"/usr/src/{DKMS_NAME}-{DKMS_VERSION}"
 # The board restarted during a 4-job build (most likely the supply sagging), so build with 2.
 # The driver's dkms.conf runs make -j$(nproc) itself, ignoring DKMS's parallel_jobs.
 BUILD_JOBS = 2
+# TX power index for 88XXau_wfb (0-63, 0 = the driver's default). The radio (RTL8812AU, MAC
+# fc:22:1c:40:0d:ae) on the board's own USB power drops off the bus while transmitting: within
+# 70 s at 44 and above, after 8 minutes at 40. 34 held for 10 minutes. Raise it once the radio
+# has its own 5 V supply.
+TX_POWER_IDX = 34
 
 WFB_RELEASE = "release-26.11"
 USER = host.data.get("ssh_user", "chris")
@@ -92,11 +97,12 @@ server.shell(
     ],
 )
 
-files.put(
-    name="Blacklist in-tree RTL8812AU drivers",
+driver_conf = files.put(
+    name="Blacklist in-tree RTL8812AU drivers and set the TX power",
     src=StringIO(
         "# Managed by pyinfra (wfb_ng.py): WFB-NG needs svpcom's 88XXau_wfb\n"
         "blacklist 88XXau\nblacklist 8812au\nblacklist rtl8812au\nblacklist rtl88x2bs\n"
+        f"options 88XXau_wfb rtw_tx_pwr_idx_override={TX_POWER_IDX}\n"
     ),
     dest="/etc/modprobe.d/wfb.conf",
     mode="644",
@@ -110,6 +116,18 @@ server.shell(
         "if lsmod | grep -q '^88XXau ' && ! modprobe -r 88XXau; then "
         "touch /run/wfb-reboot-needed; else modprobe 88XXau_wfb; fi",
     ],
+)
+
+
+# Reload the driver for new options (WFB-NG holds the radio, so stop it around the reload).
+server.shell(
+    name="Reload 88XXau_wfb for its new options",
+    commands=[
+        f"systemctl stop wifibroadcast@{PROFILE}; modprobe -r 88XXau_wfb && modprobe 88XXau_wfb; "
+        f"sleep 5; ! systemctl is-enabled -q wifibroadcast@{PROFILE} || "
+        f"systemctl start wifibroadcast@{PROFILE}",
+    ],
+    _if=lambda: driver_conf.did_change() and "88XXau_wfb" in loaded,
 )
 
 
