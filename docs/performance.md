@@ -58,3 +58,37 @@ end-to-end runs also had exposure stuck at 30 ms (rkaiq only runs 3A while the m
 HDR doesn't change the board's share. Back-to-back 30 s runs of `bench/camlat.py`, median (p95):
 HDR 27.2 ms (35.9), linear 26.8 ms (35.7). ISP to app was 18.4 ms against 18.3 ms; the encode and
 send stages were the same.
+
+### MPP's low-latency mode
+
+Not used, because MPP doesn't support it for H.264 or H.265 on the RK3566. This is from reading the
+source at the commit we build (`9b56348`), not from a test:
+
+- `base:low_delay` (with `split:mode`) needs the chip's encoder code to implement `part_start` and
+  `part_wait`. In `hal_h264e_vepu541.c` and `hal_h265e_vepu541.c`, which the RK3566 uses, both are
+  `NULL`, so MPP silently takes the normal path.
+- `split:out` = 1 (send each slice as it's finished) is ignored there too: the code waits for the
+  whole frame. Newer encoders (`vepu580`, `vepu510`) support it.
+
+`mpph264enc` doesn't expose either setting. `split:mode` alone does cut frames into slices on this
+chip, which might limit the damage from a lost packet, but they all arrive together. Low-latency mode
+could only save part of the 9 ms encode and send stage anyway; the sensor readout is 17 ms.
+
+### 4 MIPI lanes
+
+We use 2 lanes. The board's 22-pin connector has 4, and Arducam publishes a
+[4-lane IMX708 driver](https://docs.arducam.com/Raspberry-Pi-Camera/Native-camera/12MP-IMX708/) with
+source, but its timings don't help HDR, which is what we run. Sensor readout at 2304x1296, worked out
+from the two drivers' mode tables, not measured:
+
+| Mode | 2 lanes | 4 lanes |
+|---|---|---|
+| Linear | 17.3 ms | 11.5 ms |
+| HDR | 17.4 ms | 17.4 ms |
+
+In linear mode the 2-lane link is the limit: a line takes 12.8 µs to send out of a 13.4 µs line time.
+HDR's line timing is the same in both drivers.
+
+It's also not known whether the B0310 wires up lanes 3 and 4. Arducam says not all its IMX708 modules
+do, and lists only the B0311. Trying it would need a 22-to-22-pin cable, Arducam's linear mode timing
+and `0x0114` = 3 in the driver, its 2-lane check relaxed, and `data-lanes = <1 2 3 4>` in the overlay.
