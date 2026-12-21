@@ -35,6 +35,27 @@ this size. 30 fps leaves headroom. H.264 at this size needs level 5.1.
 `wfb-camera` streaming and recording, 30 s run: 912 frames recorded (30.0 fps), RKVENC 61% average
 (66% peak), CPU 16%, 55 °C peak, 0 WFB packets dropped.
 
+## Radio TX power
+
+The RTL8812AU takes its power through the board and drops off USB if it transmits at too high a power,
+taking WFB-NG down with it. TX power is set as `TX_POWER_IDX` in
+[wfb_ng.py](../pyinfra/wfb_ng.py), now 40; [bench/tx-power-test.sh](../bench/tx-power-test.sh)
+tests levels. Each index step is roughly 0.5 dB. Results, December 2026, indoors, with WFB-NG and the
+camera stream running:
+
+| Connection | Index | Result |
+|---|---|---|
+| Through a USB hub | default (full) | dropped after 15–30 s |
+| First direct cable | default (full) | dropped after about 70 s |
+| First direct cable | 44, 45 | dropped within 71 s |
+| First direct cable | 40 | dropped at 488 s |
+| First direct cable | 34 | held 10 minutes |
+| Current direct cable | default (full) | dropped at 187 s |
+| Current direct cable | 38, 42 | each held 10 minutes |
+| Current direct cable | 40 | ran 38 minutes in service with no drops |
+
+Lowering TX power cuts range; giving the radio its own 5 V supply should allow full power again.
+
 ## Latency
 
 720p30 H.264, 4 Mbit/s, to a Mac over home WiFi, ffmpeg decoding. Measured with the camera filming a
