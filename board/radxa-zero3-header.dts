@@ -1,0 +1,58 @@
+// 40-pin header on the Radxa ZERO 3W: a shutdown button and UART3.
+//
+// Power button: pin 7 (GPIO3_C4) to GND on pin 9, active low on the internal pull-up. gpio-keys
+// sends KEY_POWER and systemd-logind does a clean poweroff (HandlePowerKey=poweroff, the
+// default). The PMIC then cuts power through its SLEEP pin. The button can't turn the board back
+// on: that takes PWRON or a power cycle.
+//
+// UART3 (M0 pinmux): pin 3 is RX (GPIO1_A0), pin 5 is TX (GPIO1_A1), 3.3 V. It is /dev/ttyS3.
+//
+// Plain dtc builds it: no #includes, so the numbers are spelled out.
+//   GPIO3_C4 = bank 3, pin 2*8+4 = 20; RK_FUNC_GPIO = 0; GPIO_ACTIVE_LOW = 1; KEY_POWER = 116.
+/dts-v1/;
+/plugin/;
+
+/ {
+	metadata {
+		title = "Header: power button on pin 7, UART3 on pins 3/5";
+		compatible = "radxa,zero3";
+		category = "misc";
+		description = "gpio-keys KEY_POWER on GPIO3_C4 (pin 7), and UART3 M0 on pins 3 and 5.";
+	};
+
+	fragment@0 {
+		target = <&pinctrl>;
+		__overlay__ {
+			power-button {
+				power_button_pin: power-button-pin {
+					rockchip,pins = <3 20 0 &pcfg_pull_up>;
+				};
+			};
+		};
+	};
+
+	fragment@1 {
+		target-path = "/";
+		__overlay__ {
+			power-button {
+				compatible = "gpio-keys";
+				pinctrl-names = "default";
+				pinctrl-0 = <&power_button_pin>;
+
+				power {
+					label = "Power button";
+					gpios = <&gpio3 20 1>;
+					linux,code = <116>;
+					debounce-interval = <50>;
+				};
+			};
+		};
+	};
+
+	fragment@2 {
+		target = <&uart3>;
+		__overlay__ {
+			status = "okay";
+		};
+	};
+};

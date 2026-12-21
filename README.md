@@ -37,7 +37,7 @@ cd pyinfra && pyinfra inventory.py setup.py --use-sudo-password   # later runs: 
 ```
 
 This sets up passwordless sudo, upgrades the system (rebooting if needed), turns on mDNS and
-enables the headless overlay (below).
+enables the headless and header overlays (below).
 
 ### 3. Build the packages
 
@@ -116,6 +116,12 @@ from the board. Re-imaging the board makes a new keypair, so the ground station 
   `setup.py` enables, disables HDMI, HDMI audio and the VOP, so that domain turns off too (check with
   `sudo cat /sys/kernel/debug/pm_genpd/pm_genpd_summary`). The saving is small and not measured.
   Nothing shows on a monitor; the debug UART is the console.
+- **Header overlay.** [board/radxa-zero3-header.dts](board/radxa-zero3-header.dts), which `setup.py`
+  also enables, adds a shutdown button and UART3. A button from pin 7 (GPIO3_C4) to GND on pin 9
+  sends `KEY_POWER`, and systemd-logind shuts down cleanly; the PMIC then cuts power. It can't turn
+  the board back on: that needs a power cycle. UART3 is `/dev/ttyS3`, RX on pin 3 and TX on pin 5,
+  at 3.3 V. The RK817's SLEEP pin isn't usable for a button: the SoC drives it (GPIO0_A2), it
+  isn't on the header, and it also switches VDD_CPU and the 3.3 V rail.
 - **The radio drops off USB at full TX power.** Powered from the board, the current RTL8812AU
   disconnects while transmitting, and WFB-NG exits with "Unable to inject packet" or "socket error".
   At full power it lasted 15-30 s behind a hub, about 70 s on the first direct cable and 187 s on the

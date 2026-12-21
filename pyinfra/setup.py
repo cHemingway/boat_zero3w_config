@@ -11,7 +11,9 @@
   off globally, and the image's per-link drop-in for wlan0 does nothing until it's on.
   avahi stays off: the minimal image doesn't ship it, and it would fight resolved for UDP 5353.
 - Headless overlay (../board/radxa-zero3-headless.dts): HDMI and the VOP off, to save power.
-  Reboots when it changes.
+- Header overlay (../board/radxa-zero3-header.dts): a shutdown button on pin 7 (to GND on
+  pin 9) and UART3 on pins 3 (RX) and 5 (TX), /dev/ttyS3.
+  Reboots when either overlay changes.
 """
 
 from io import StringIO
@@ -59,7 +61,7 @@ upgrade_needed = int(pending or 0) > 0
 if upgrade_needed:
     apt.dist_upgrade(name="apt full-upgrade", auto_remove=True)
 
-apt.packages(name="Install tools", packages=["btop"])
+apt.packages(name="Install tools", packages=["btop", "evtest"])
 
 # --- mDNS via systemd-resolved -----------------------------------------------------
 
@@ -94,36 +96,39 @@ files.put(
     mode="644",
 )
 
-# --- Headless: HDMI and VOP off -------------------------------------------------------
+# --- Board overlays: headless, and the header's power button and UART3 ---------------
 
-# ../board/radxa-zero3-headless.dts. The HDMI controller keeps the display power domain on
+# ../board/radxa-zero3-headless.dts: the HDMI controller keeps the display power domain on
 # even with no monitor; disabling it and the VOP lets the domain power down.
-HEADLESS = "radxa-zero3-headless"
+# ../board/radxa-zero3-header.dts: KEY_POWER on pin 7 (to GND on pin 9), UART3 on pins 3/5.
+BOARD_OVERLAYS = ["radxa-zero3-headless", "radxa-zero3-header"]
 apt.packages(name="Install the device-tree compiler", packages=["device-tree-compiler"])
-headless_dts = files.put(
-    name="Upload the headless overlay source",
-    src=str(Path(__file__).resolve().parent.parent / "board" / f"{HEADLESS}.dts"),
-    dest=f"/usr/local/share/board/{HEADLESS}.dts",
-    create_remote_dir=True,
-)
-headless_dtbo = f"/boot/overlay-user/{HEADLESS}.dtbo"
-headless_present = host.get_fact(Command, f"test -f {headless_dtbo} && echo y || true") == "y"
-headless_compiled = server.shell(
-    name="Compile the headless overlay",
-    _if=lambda: headless_dts.did_change() or not headless_present,
-    commands=[
-        "mkdir -p /boot/overlay-user",
-        f"dtc -q -@ -I dts -O dtb -o {headless_dtbo} /usr/local/share/board/{HEADLESS}.dts",
-    ],
-)
+overlays_changed = []
+for overlay in BOARD_OVERLAYS:
+    dts = files.put(
+        name=f"Upload the {overlay} overlay source",
+        src=str(Path(__file__).resolve().parent.parent / "board" / f"{overlay}.dts"),
+        dest=f"/usr/local/share/board/{overlay}.dts",
+        create_remote_dir=True,
+    )
+    dtbo = f"/boot/overlay-user/{overlay}.dtbo"
+    present = host.get_fact(Command, f"test -f {dtbo} && echo y || true") == "y"
+    overlays_changed.append(server.shell(
+        name=f"Compile the {overlay} overlay",
+        _if=lambda dts=dts, present=present: dts.did_change() or not present,
+        commands=[
+            "mkdir -p /boot/overlay-user",
+            f"dtc -q -@ -I dts -O dtb -o {dtbo} /usr/local/share/board/{overlay}.dts",
+        ],
+    ))
 # armbianEnv.txt takes one user_overlays= line, space-separated; keep any others (camera.py's).
 env_overlays = (host.get_fact(Command, "sed -n 's/^user_overlays=//p' /boot/armbianEnv.txt") or "").split()
-headless_env = files.line(
-    name="Enable the headless overlay in armbianEnv.txt",
+overlays_changed.append(files.line(
+    name="Enable the board overlays in armbianEnv.txt",
     path="/boot/armbianEnv.txt",
     line="^user_overlays=.*",
-    replace="user_overlays=" + " ".join(env_overlays if HEADLESS in env_overlays else env_overlays + [HEADLESS]),
-)
+    replace="user_overlays=" + " ".join(env_overlays + [o for o in BOARD_OVERLAYS if o not in env_overlays]),
+))
 
 # --- Reboot after an upgrade (kernel, libc, ...) or an overlay change ---------------
 
@@ -131,5 +136,5 @@ server.reboot(
     name="Reboot to apply the upgrade or overlay",
     delay=10,
     reboot_timeout=300,
-    _if=lambda: upgrade_needed or headless_compiled.did_change() or headless_env.did_change(),
+    _if=lambda: upgrade_needed or any(op.did_change() for op in overlays_changed),
 )
