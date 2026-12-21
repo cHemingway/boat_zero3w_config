@@ -110,11 +110,12 @@ from the board. Re-imaging the board makes a new keypair, so the ground station 
   every core busy and the RTL8812AU on USB. DKMS builds are capped at 2 jobs; if it restarts under
   load, check the supply or give the adapter a powered hub.
 - **The radio drops off USB at full TX power.** Powered from the board, the current RTL8812AU
-  disconnects within about 70 s of transmitting (sooner behind a hub), and WFB-NG exits with
-  "Unable to inject packet" or "socket error". At TX power index 40 it lasted 8 minutes; 34 held
-  for 10, so `TX_POWER_IDX` in [wfb_ng.py](pyinfra/wfb_ng.py) is 34. Give the radio its own 5 V to
-  raise it, and re-test with [bench/tx-power-test.sh](bench/tx-power-test.sh) (e.g.
-  `sudo ./tx-power-test.sh 600 38 42`, on the board).
+  disconnects while transmitting, and WFB-NG exits with "Unable to inject packet" or "socket error".
+  At full power it lasted 15-30 s behind a hub, about 70 s on the first direct cable and 187 s on the
+  current one. On the current cable TX power index 38 and 42 each held for 10 minutes, so
+  `TX_POWER_IDX` in [wfb_ng.py](pyinfra/wfb_ng.py) is 40. Give the radio its own 5 V to raise it,
+  and re-test with [bench/tx-power-test.sh](bench/tx-power-test.sh) (e.g.
+  `sudo ./tx-power-test.sh 600 44 48`, on the board).
 
 ## TODO
 

@@ -38,11 +38,12 @@ DKMS_SRC = f"/usr/src/{DKMS_NAME}-{DKMS_VERSION}"
 # The board restarted during a 4-job build (most likely the supply sagging), so build with 2.
 # The driver's dkms.conf runs make -j$(nproc) itself, ignoring DKMS's parallel_jobs.
 BUILD_JOBS = 2
-# TX power index for 88XXau_wfb (0-63, 0 = the driver's default). The radio (RTL8812AU, MAC
-# fc:22:1c:40:0d:ae) on the board's own USB power drops off the bus while transmitting: within
-# 70 s at 44 and above, after 8 minutes at 40. 34 held for 10 minutes. Raise it once the radio
-# has its own 5 V supply.
-TX_POWER_IDX = 34
+# TX power index for 88XXau_wfb (0-63, 0 = the driver's default). The RTL8812AU (MAC
+# fc:22:1c:40:0d:ae) draws its power through the board and drops off USB at full power: after
+# 15-30 s behind a hub, about 70 s on the first direct cable (where 40 lasted 8 minutes), and 187 s
+# on the current, more direct cable, where 38 and 42 each held for 10 minutes. 40 leaves some
+# margin. Raise it once the radio has its own 5 V supply (bench/tx-power-test.sh).
+TX_POWER_IDX = 40
 
 WFB_RELEASE = "release-26.11"
 USER = host.data.get("ssh_user", "chris")
