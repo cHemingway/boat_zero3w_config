@@ -126,6 +126,16 @@ from the board. Re-imaging the board makes a new keypair, so the ground station 
     `MAV_CMD_VIDEO_STOP_CAPTURE` or an RC switch.
   - Starting and stopping `wfb-camera`'s recording pipeline on request, with a new file per start.
   - Pruning old recordings. Today a full card (under 1 GB free) only stops recording.
+- **Add a second camera, over USB.** It can't go on the CSI connector's spare 2 lanes: the board doesn't
+  connect the second CSI clock they'd need. First give the radio its own 5 V supply, as the camera adds
+  to the USB power draw. Then pick how to send it:
+  - **Switch** between the cameras in one stream, e.g. from ArduPilot over MAVLink. No extra bandwidth.
+  - **Combine** both into one frame (side by side or picture-in-picture) before encoding. Both stay
+    visible, at lower resolution and a little more latency.
+  - **Two streams:** add a second video stream to `/etc/wifibroadcast.cfg` on both ends (radio port 1,
+    e.g. UDP 5603 in, 5601 out). PixelPilot only shows port 0, so this needs another ground station.
+    Two 4 Mbit/s streams are about 12 Mbit/s on air with FEC, nearly all of MCS 1's 13 Mbit/s, so it
+    also needs lower bitrates or a higher MCS (less range).
 - **Calibrate white balance.** The IQ file's AWB detection regions come from the template sensor, so
   AWB only uses daylight sources for now; indoor light comes out warm or green. Needs raw captures of
   a grey card under several lights ([hdr_tuning.md](docs/hdr_tuning.md#white-balance-the-green-cast)).

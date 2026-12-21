@@ -6,8 +6,9 @@
 __pycache__/
 .DS_Store
 .LOCK
-# WFB-NG keys: the link encryption keypair
+# WFB-NG keys: the link encryption keypair, and old copies
 *.key
+*.key.old
 # Rockchip MPP/RGA/GStreamer .debs built by rockchip-gst/build.sh
 rockchip-gst/out/
 # rkaiq .deb built by rkaiq/build.sh
