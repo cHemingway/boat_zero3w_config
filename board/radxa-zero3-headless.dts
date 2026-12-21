@@ -1,0 +1,53 @@
+// Headless Radxa ZERO 3W: turns off HDMI output and the display controller (VOP) it hangs off.
+// With nothing plugged in the VOP already sits clock-gated, but the HDMI controller stays awake
+// to watch for a monitor, and that holds the whole "vo" power domain on. With both disabled the
+// domain powers down. HDMI audio (hdmi-sound, i2s0_8ch) goes with them.
+//
+// The debug UART (ttyFIQ0) is the console with this overlay; nothing appears on a monitor.
+// Plain dtc builds it: no #includes.
+/dts-v1/;
+/plugin/;
+
+/ {
+	metadata {
+		title = "Headless: HDMI and VOP off";
+		compatible = "radxa,zero3";
+		category = "misc";
+		description = "Disable HDMI, HDMI audio and the VOP display controller to save power.";
+	};
+
+	fragment@0 {
+		target = <&hdmi>;
+		__overlay__ { status = "disabled"; };
+	};
+
+	fragment@1 {
+		target = <&hdmi_sound>;
+		__overlay__ { status = "disabled"; };
+	};
+
+	fragment@2 {
+		target = <&i2s0_8ch>;
+		__overlay__ { status = "disabled"; };
+	};
+
+	fragment@3 {
+		target = <&route_hdmi>;
+		__overlay__ { status = "disabled"; };
+	};
+
+	fragment@4 {
+		target = <&vop>;
+		__overlay__ { status = "disabled"; };
+	};
+
+	fragment@5 {
+		target = <&vop_mmu>;
+		__overlay__ { status = "disabled"; };
+	};
+
+	fragment@6 {
+		target = <&display_subsystem>;
+		__overlay__ { status = "disabled"; };
+	};
+};

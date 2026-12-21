@@ -10,9 +10,12 @@
 - mDNS in systemd-resolved, so <hostname>.local resolves. Debian builds resolved with mDNS
   off globally, and the image's per-link drop-in for wlan0 does nothing until it's on.
   avahi stays off: the minimal image doesn't ship it, and it would fight resolved for UDP 5353.
+- Headless overlay (../board/radxa-zero3-headless.dts): HDMI and the VOP off, to save power.
+  Reboots when it changes.
 """
 
 from io import StringIO
+from pathlib import Path
 
 from pyinfra import config, host
 from pyinfra.facts.server import Command
@@ -91,7 +94,42 @@ files.put(
     mode="644",
 )
 
-# --- Reboot after an upgrade (kernel, libc, ...) ----------------------------------
+# --- Headless: HDMI and VOP off -------------------------------------------------------
 
-if upgrade_needed:
-    server.reboot(name="Reboot after upgrade", delay=10, reboot_timeout=300)
+# ../board/radxa-zero3-headless.dts. The HDMI controller keeps the display power domain on
+# even with no monitor; disabling it and the VOP lets the domain power down.
+HEADLESS = "radxa-zero3-headless"
+apt.packages(name="Install the device-tree compiler", packages=["device-tree-compiler"])
+headless_dts = files.put(
+    name="Upload the headless overlay source",
+    src=str(Path(__file__).resolve().parent.parent / "board" / f"{HEADLESS}.dts"),
+    dest=f"/usr/local/share/board/{HEADLESS}.dts",
+    create_remote_dir=True,
+)
+headless_dtbo = f"/boot/overlay-user/{HEADLESS}.dtbo"
+headless_present = host.get_fact(Command, f"test -f {headless_dtbo} && echo y || true") == "y"
+headless_compiled = server.shell(
+    name="Compile the headless overlay",
+    _if=lambda: headless_dts.did_change() or not headless_present,
+    commands=[
+        "mkdir -p /boot/overlay-user",
+        f"dtc -q -@ -I dts -O dtb -o {headless_dtbo} /usr/local/share/board/{HEADLESS}.dts",
+    ],
+)
+# armbianEnv.txt takes one user_overlays= line, space-separated; keep any others (camera.py's).
+env_overlays = (host.get_fact(Command, "sed -n 's/^user_overlays=//p' /boot/armbianEnv.txt") or "").split()
+headless_env = files.line(
+    name="Enable the headless overlay in armbianEnv.txt",
+    path="/boot/armbianEnv.txt",
+    line="^user_overlays=.*",
+    replace="user_overlays=" + " ".join(env_overlays if HEADLESS in env_overlays else env_overlays + [HEADLESS]),
+)
+
+# --- Reboot after an upgrade (kernel, libc, ...) or an overlay change ---------------
+
+server.reboot(
+    name="Reboot to apply the upgrade or overlay",
+    delay=10,
+    reboot_timeout=300,
+    _if=lambda: upgrade_needed or headless_compiled.did_change() or headless_env.did_change(),
+)

@@ -36,7 +36,8 @@ Run the deploys from [pyinfra/](pyinfra/). [inventory.py](pyinfra/inventory.py) 
 cd pyinfra && pyinfra inventory.py setup.py --use-sudo-password   # later runs: no flag needed
 ```
 
-This sets up passwordless sudo, upgrades the system (rebooting if needed) and turns on mDNS.
+This sets up passwordless sudo, upgrades the system (rebooting if needed), turns on mDNS and
+enables the headless overlay (below).
 
 ### 3. Build the packages
 
@@ -109,6 +110,12 @@ from the board. Re-imaging the board makes a new keypair, so the ground station 
 - **Power.** The board restarted as a 4-job driver build began, most likely the supply sagging with
   every core busy and the RTL8812AU on USB. DKMS builds are capped at 2 jobs; if it restarts under
   load, check the supply or give the adapter a powered hub.
+- **Headless overlay.** With no monitor connected, the GPU's and VOP's power domains already turn
+  off by themselves, but the HDMI controller stays awake waiting for a monitor and keeps the
+  display (`vo`) domain on. [board/radxa-zero3-headless.dts](board/radxa-zero3-headless.dts), which
+  `setup.py` enables, disables HDMI, HDMI audio and the VOP, so that domain turns off too (check with
+  `sudo cat /sys/kernel/debug/pm_genpd/pm_genpd_summary`). The saving is small and not measured.
+  Nothing shows on a monitor; the debug UART is the console.
 - **The radio drops off USB at full TX power.** Powered from the board, the current RTL8812AU
   disconnects while transmitting, and WFB-NG exits with "Unable to inject packet" or "socket error".
   At full power it lasted 15-30 s behind a hub, about 70 s on the first direct cable and 187 s on the
